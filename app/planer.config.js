@@ -14,8 +14,8 @@ window.PLANER_CONFIG = {
   cenaPary: 250,                              // zł – sesja pary
   czasSesji: 50,                              // minuty
   prefiksKodu: 'P',                           // kody pacjentów: P-001, P-002…
-  motyw: 'szalwia',                           // 'szalwia' | 'roz' | 'granat'
-  kolory: null,                               // własne kolory, np. { primary:'#5F7559', deep:'#3F5239', soft2:'#DDE6D6', soft3:'#F2DDCF' }
+  motyw: 'szkic',                             // styl Szkicownik (jeden wygląd)
+  kolory: null,                               // nieużywane (styl Szkicownik)
   stopka: '',                                 // np. 'Szablon planera: Centrum NewWay'
   google: false,                              // true = karta Kalendarza Google w Ustawieniach (wymaga OAuth Client ID)
   demo: false                                 // true = wersja poglądowa z przykładowymi danymi (adres z #demo działa tak samo)
