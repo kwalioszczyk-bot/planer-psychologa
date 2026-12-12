@@ -778,7 +778,9 @@ Akceptuję powyższe zasady współpracy.`,'Kontrakt'],
 Zostałam/em poinformowana/y o celu i zasadach spotkań.`,'Zgoda rodzica / opiekuna'],
  ['obecnosc','Potwierdzenie udziału w sesji',`Potwierdzam udział w spotkaniu psychologicznym w dniu {data}.`,'Obecność na sesji'],
  ['zalecenia','Potwierdzenie otrzymania zaleceń',`Potwierdzam, że w dniu {data} otrzymałam/em zalecenia po spotkaniu psychologicznym i zostały mi one omówione.`,'Otrzymanie zaleceń']];
-const signTpl=k=>{const d=SIGN_DOCS.find(x=>x[0]===k);return (S.settings['zg_'+k]||'').trim()||d[2]};
+const allDocs=()=>[...SIGN_DOCS,...(S.settings.zgCustom||[]).map(c=>[c.k,c.t||'Własny dokument',c.txt||'',c.t||'Własny'])];
+const docOf=k=>allDocs().find(x=>x[0]===k);
+const signTpl=k=>{const d=docOf(k);return (S.settings['zg_'+k]||'').trim()||d[2]};
 const signFill=(txt,p,date)=>txt.replace(/\{psycholog\}/g,S.settings.psychName||'psycholog').replace(/\{gabinet\}/g,S.settings.podmiot||'gabinecie').replace(/\{adres\}/g,S.settings.adres||'')
   .replace(/\{data\}/g,fmtShort(date)).replace(/\{kod\}/g,p.code).replace(/\{plan\}/g,(p.plan||'').trim()||'(uzupełnij „Plan pracy / kontrakt” w karcie pacjenta)');
 let SIG=null,CUR_SIGN=null;
@@ -803,11 +805,12 @@ function sigPad(cv){const k=Math.min(2,window.devicePixelRatio||1),r=cv.getBound
       for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2)if(d[(y*W+x)*4+3]>20){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
       const m=12*k;x0=Math.max(0,x0-m);y0=Math.max(0,y0-m);x1=Math.min(W,x1+m);y1=Math.min(H,y1+m);const bw=x1-x0,bh=y1-y0,sc=Math.min(1,600/bw);
       const o=document.createElement('canvas');o.width=Math.round(bw*sc);o.height=Math.round(bh*sc);o.getContext('2d').drawImage(cv,x0,y0,bw,bh,0,0,o.width,o.height);return o.toDataURL('image/png')}}}
-function signModal(p,kind){const date=today();const D=SIGN_DOCS.find(x=>x[0]===kind);
+function signModal(p,kind){const date=today();const D=docOf(kind);
   const id=Date.now()<vaultOpenUntil?(S.identity[p.id]||{}):{};const nm=[id.first,id.last].filter(Boolean).join(' ');
   CUR_SIGN={p,kind,date};
   openModal(`<div class="eyebrow">${esc(p.code)} · ${esc(fmtShort(date))}</div><h2>${esc(D[1])}</h2>
-   <div class="signdoc">${esc(signFill(signTpl(kind),p,date))}</div>
+   <textarea id="sgText" class="signdoc" rows="7" style="width:100%;border:0;font:inherit;font-size:16px;line-height:1.6;resize:vertical">${esc(signFill(signTpl(kind),p,date))}</textarea>
+   <p class="hint">Tekst możesz poprawić przed podpisem – zmiana dotyczy tylko tego dokumentu.</p>
    <div class="row"><div><label>Podpisuje</label><select id="sgRole"><option value="pacjent">pacjent/ka</option><option value="przedstawiciel" ${kind==='przedstawiciel'?'selected':''}>przedstawiciel ustawowy</option></select></div>
     <div style="flex:2"><label>Imię i nazwisko podpisującego (opcjonalnie)</label><input type="text" id="sgName" value="${esc(kind==='przedstawiciel'?(id.guardian||''):nm)}" placeholder="trafia tylko do zaszyfrowanej dokumentacji"></div></div>
    <div class="sigbox"><canvas id="sgCv"></canvas><div class="base"></div><div class="lbl">Podpis rysikiem</div><button type="button" class="btn sm clr" data-act="signClear">wyczyść</button></div>
@@ -816,7 +819,7 @@ function signModal(p,kind){const date=today();const D=SIGN_DOCS.find(x=>x[0]===k
   SIG=sigPad($('#sgCv'))}
 function vSigns(p){const L=(p.signs||[]).slice().sort((a,b)=>b.ts-a.ts);
   return `<p class="small muted">Pacjent podpisuje rysikiem na tablecie. Zapisujemy treść dokumentu z chwili podpisu, datę i godzinę – wszystko w zaszyfrowanych danych. Treści wzorów zmienisz w Ustawieniach.</p>
-   <div class="row" style="flex-wrap:wrap;gap:8px;margin:8px 0 14px">${SIGN_DOCS.map(([k,t,_,sh])=>`<button class="btn sm ${k==='zgoda'?'or':''}" data-act="signNew" data-k="${k}" title="${esc(t)}">+ ${esc(sh)}</button>`).join('')}</div>
+   <div class="row" style="flex-wrap:wrap;gap:8px;margin:8px 0 14px">${allDocs().map(([k,t,_,sh])=>`<button class="btn sm ${k==='zgoda'?'or':''}" data-act="signNew" data-k="${k}" title="${esc(t)}">+ ${esc(sh)}</button>`).join('')}</div>
    <div class="list signs">${L.map(x=>`<div class="item"><img src="${x.img}" alt="podpis"><span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${esc(fmtShort(x.date))} ${esc(x.time)} · ${x.role==='przedstawiciel'?'przedstawiciel ustawowy':'pacjent/ka'}${x.name?' · '+esc(x.name):''} · ${x.psyImg?'✓ podpis psychologa':'czeka na podpis psychologa'}</span></span>
      ${x.psyImg?'':`<button class="btn sm task" data-act="signPsy" data-id="${x.id}">Podpisz jako psycholog</button>`}<button class="btn sm" data-act="signPrint" data-id="${x.id}">Drukuj / PDF</button><button class="btn sm danger" data-act="signDel" data-id="${x.id}">usuń</button></div>`).join('')||`<p class="muted">Brak podpisanych dokumentów.</p>`}</div>`}
 function printSign(p,x){
@@ -871,8 +874,13 @@ function vSettings(){const s=S.settings;const t=today();
   <div class="card"><h2>Okres przechowywania</h2>
    ${toDestroy.length?`<p>Dokumentacja do zniszczenia (minął termin):</p>${toDestroy.map(x=>`<div class="todo"><span><b>${esc(x.p.code)}</b> – termin ${esc(fmtShort(x.r))}</span><button class="btn sm" data-act="openPatient" data-id="${x.p.id}">otwórz</button></div>`).join('')}<p class="hint">Przed usunięciem możesz wydrukować protokół zniszczenia z karty pacjenta.</p>`:'<p class="small">Brak dokumentacji po terminie przechowywania.</p>'}</div>
 
-  <div class="card"><h2>Wzory zgód do podpisu</h2><p class="small">Pacjent podpisuje je rysikiem w karcie pacjenta → „Zgody i podpisy”. Możesz użyć: {psycholog}, {gabinet}, {adres}, {data}, {kod}, {plan}. Puste pole = tekst domyślny. Wzory są przykładowe – dopasuj je do swojej praktyki.</p>
-   ${SIGN_DOCS.map(([k,t,d])=>`<label>${esc(t)}</label><textarea rows="4" data-bind="s:zg_${k}" placeholder="${esc(d)}">${esc(S.settings['zg_'+k]||'')}</textarea>`).join('')}</div>
+  <div class="card"><h2>Wzory zgód do podpisu</h2><p class="small">Pacjent podpisuje je rysikiem w karcie pacjenta → „Zgody i podpisy”. Możesz użyć: {psycholog}, {gabinet}, {adres}, {data}, {kod}, {plan}. Wzory są przykładowe – zmień je pod swoją praktykę albo dodaj własne. Wyczyszczenie pola przywraca tekst domyślny.</p>
+   ${SIGN_DOCS.map(([k,t,d])=>`<label>${esc(t)}</label><textarea rows="5" data-bind="s:zg_${k}">${esc((S.settings['zg_'+k]||'').trim()||d)}</textarea>`).join('')}
+   <h3 style="margin-top:18px">Własne wzory</h3>
+   ${(S.settings.zgCustom||[]).map((c,i)=>`<div class="card" style="background:var(--paper)"><label>Nazwa dokumentu</label><input type="text" value="${esc(c.t)}" data-act-change="zgC" data-i="${i}" data-f="t">
+     <label>Treść</label><textarea rows="5" data-act-change="zgC" data-i="${i}" data-f="txt">${esc(c.txt)}</textarea>
+     <div style="text-align:right;margin-top:6px"><button class="btn sm danger" data-act="zgDel" data-i="${i}">usuń wzór</button></div></div>`).join('')}
+   <button class="btn task" data-act="zgAdd">+ Własny wzór</button></div>
   <div class="card"><h2>Strefa ryzyka</h2><button class="btn danger" data-act="wipe">Usuń wszystkie dane z tego urządzenia</button></div>
   ${C.stopka?`<p class="small muted">${esc(C.stopka)}</p>`:''}<p class="small muted">Planer Gabinetu · dane: ${S.patients.length} pacjentów, ${S.sessions.length} sesji · szyfrowanie AES-GCM 256 · v1.2</p>`;
 }
@@ -1188,9 +1196,11 @@ const A={
   energy:e=>{const D=day(V.date);D.energy=D.energy===Number(e.dataset.n)?0:Number(e.dataset.n);save();render()},
   newPatient:()=>patientModal(),
   signNew:e=>signModal(pat(V.pid),e.dataset.k),
+  zgAdd:()=>{S.settings.zgCustom=S.settings.zgCustom||[];S.settings.zgCustom.push({k:'w'+uid(),t:'Nowy dokument',txt:'Treść dokumentu…\n\nMożesz użyć: {psycholog}, {gabinet}, {data}, {kod}.'});save();render()},
+  zgDel:e=>{if(!confirm('Usunąć ten wzór? Podpisane już dokumenty zostaną.'))return;S.settings.zgCustom.splice(e.dataset.i,1);save();render()},
   signClear:()=>SIG&&SIG.clear(),
-  signSave:async()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu – podpisz rysikiem w ramce');const {p,kind,date}=CUR_SIGN;const D=SIGN_DOCS.find(x=>x[0]===kind);
-    const x={id:uid(),kind,title:D[1],text:signFill(signTpl(kind),p,date),date,time:nowHM(),ts:Date.now(),iso:new Date().toISOString(),role:$('#sgRole').value,name:$('#sgName').value.trim(),img:SIG.toData(),bio:SIG.bio()};
+  signSave:async()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu – podpisz rysikiem w ramce');const {p,kind,date}=CUR_SIGN;const D=docOf(kind);
+    const x={id:uid(),kind,title:D[1],text:($('#sgText').value||'').trim()||signFill(signTpl(kind),p,date),date,time:nowHM(),ts:Date.now(),iso:new Date().toISOString(),role:$('#sgRole').value,name:$('#sgName').value.trim(),img:SIG.toData(),bio:SIG.bio()};
     x.hash=await sha256hex([x.title,x.text,x.iso,x.role,x.name,x.img,JSON.stringify(x.bio.data)].join('|'));
     p.signs=p.signs||[];p.signs.push(x);save();closeModal();render();toast('Podpis zapisany')},
   signPsy:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(x)psySignModal(p,x)},
@@ -1269,6 +1279,7 @@ document.addEventListener('change',e=>{const el=e.target;
   if(el.dataset.actChange==='syncEnd'){const f=el.form,en=f?.elements.end;if(!en)return;const old=el.dataset.prev||el.defaultValue||el.value;
     let d=toMin(en.value||'00:00')-toMin(old||'00:00');if(d<=0)d=f.id==='sForm'?(S.settings.dur||50):30;const m=Math.min(toMin(el.value)+d,23*60+59);
     en.value=`${pad(Math.floor(m/60))}:${pad(m%60)}`;el.dataset.prev=el.value;return}
+  if(el.dataset.actChange==='zgC'){const c=(S.settings.zgCustom||[])[el.dataset.i];if(c){c[el.dataset.f]=el.value;save();if(el.dataset.f==='t')render()}return}
   if(el.dataset.actChange==='pfilter'){V.pfilter=el.value;render();return}
   const b=el.dataset.bind;if(!b||!S)return;
   if(el.tagName==='SELECT'||el.type==='date')el.dispatchEvent(new Event('input',{bubbles:true}));
