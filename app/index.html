@@ -1423,7 +1423,7 @@ function licGate(){return new Promise(res=>{const el=$('#lock');
   applyTheme();await idb.open();
   if(DEMO){SALT=crypto.getRandomValues(new Uint8Array(16));K=await deriveKey('podglad-demo',SALT);S=demoSeed();
     const b=document.createElement('div');b.className='banner';b.style.cssText='position:sticky;top:0;z-index:30;margin:0;border-radius:0;justify-content:center';
-    b.innerHTML='<b>Wersja poglądowa</b> – przykładowe dane. Nie wpisuj tu prawdziwych danych pacjentów.';document.body.prepend(b);
+    b.style.flexWrap='wrap';b.style.gap='6px 14px';b.innerHTML='<span><b>Wersja poglądowa</b> – przykładowe dane, nie wpisuj prawdziwych danych pacjentów.</span><a href="https://planer.pcrbutterfly.pl/?z=demo#cena" target="_top" style="background:#3F5B45;color:#fff;padding:6px 14px;border-radius:999px;text-decoration:none;font-weight:600;white-space:nowrap">Podoba się? Kup Planer →</a>';document.body.prepend(b);
     save=()=>{};openApp();return}
   if(!(await licOk(localStorage.getItem('planer-licencja')||''))){await licGate()}
   await showLock();
