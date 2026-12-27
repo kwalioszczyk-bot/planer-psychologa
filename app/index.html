@@ -337,6 +337,10 @@ canvas.pad{display:block;width:100%;height:340px;touch-action:none;background:#f
   .grid2{grid-template-columns:1fr}
   h1{font-size:30px}
 }
+.prows{display:grid;gap:6px;margin-top:10px}.prow{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;text-align:left;background:#fff;border:0;border-radius:16px;padding:8px 14px;cursor:pointer}.prow:hover{background:var(--soft3)}
+.prow i{flex:0 0 12px;height:12px;border-radius:50%;background:var(--or)}.prow .grow{flex:1;min-width:0;overflow-wrap:anywhere}.prow b{font-weight:600;margin-right:8px}
+.pcard .code.nm{font-size:19px;overflow-wrap:anywhere}.ring.nm{font-size:15px}.btn:disabled{opacity:.45;cursor:default}
+#modal input[type=checkbox]{width:22px}
 /* podpisy rysikiem */
 .signdoc{background:#fff;border-radius:20px;padding:18px 22px;font-size:16px;line-height:1.6;white-space:pre-wrap;max-height:42vh;overflow:auto}
 .sigbox{position:relative;margin-top:12px;background:#fff;border-radius:20px;box-shadow:inset 0 0 0 2px var(--line)}
@@ -361,6 +365,9 @@ canvas.pad{display:block;width:100%;height:340px;touch-action:none;background:#f
   #print .sign{margin-top:40px;text-align:right}
   #print .pre{white-space:pre-wrap}
   @page{size:A4;margin:15mm}
+  #print .sigrow{display:flex;justify-content:space-between;gap:40px;margin-top:40px;text-align:center;font-size:10pt}
+  #print .sigrow>div{flex:1;border-top:0}
+  #print .meta{margin-top:30px;border-top:1px solid #999;padding-top:6px;font-size:8pt;color:#333;line-height:1.4}
 }
 </style>
 </head>
@@ -375,6 +382,8 @@ canvas.pad{display:block;width:100%;height:340px;touch-action:none;background:#f
       <span class="muted small" id="clock"></span>
       <span class="sp"></span>
       <span id="syncInfo" class="small"></span>
+      <button class="btn sm" data-act="findOpen">Szukaj</button>
+      <button class="btn sm" data-act="namesToggle" id="nmBtn">Ukryj nazwiska</button>
       <button class="btn sm" data-act="backupNow">Kopia</button>
       <button class="btn sm or" data-act="lockNow">Zablokuj</button>
     </div>
@@ -389,6 +398,7 @@ canvas.pad{display:block;width:100%;height:340px;touch-action:none;background:#f
 
 <script src="planer.config.js"></script>
 <script src="kliniczne.js"></script>
+<script src="asystent.js"></script>
 <script>
 "use strict";
 /* =====================================================================
@@ -492,7 +502,7 @@ async function showLock(){
       if(a.length<10)return $('#lockErr').textContent='Hasło musi mieć co najmniej 10 znaków.';
       if(a!==b)return $('#lockErr').textContent='Hasła się różnią.';
       $('#lockErr').textContent='Szyfruję…';
-      SALT=crypto.getRandomValues(new Uint8Array(16));K=await deriveKey(a,SALT);S=DEF();
+      SALT=crypto.getRandomValues(new Uint8Array(16));K=await deriveKey(a,SALT);S=DEF();S.settings.showNames=true;
       await idb.set('vault',await encryptObj(K,SALT,S));
       try{await navigator.storage?.persist?.()}catch(_){}
       openApp()};
@@ -511,7 +521,7 @@ async function showLock(){
       catch(_){K=null;S=null;$('#lockErr').textContent='Nieprawidłowe hasło.';}};
   }
 }
-function lockApp(){closeWriter();if(S)save();setTimeout(()=>{K=null;S=null;vaultOpenUntil=0;G.token=null;$('#view').innerHTML='';closeModal();showLock()},400)}
+function lockApp(){closeWriter();AS_TXT='';MAIL=null;CUR_SIGN=null;SIG=null;GM.token=null;if(S)save();setTimeout(()=>{K=null;S=null;vaultOpenUntil=0;G.token=null;$('#view').innerHTML='';closeModal();showLock()},400)}
 function openApp(){$('#lock').hidden=true;$('#lock').innerHTML='';$('#app').hidden=false;lastAct=Date.now();V.date=today();V.view='home';render()}
 ['pointerdown','keydown','scroll'].forEach(ev=>addEventListener(ev,()=>lastAct=Date.now(),{passive:true}));
 setInterval(()=>{if(!DEMO&&S&&Date.now()-lastAct>(S.settings.autoLock||10)*60000)lockApp();
@@ -528,12 +538,64 @@ function render(){
   if(!S)return;
   applyTheme();
   $('#tabs').innerHTML=TABS.map(([k,t])=>`<button class="tab ${V.view===k||(k==='patients'&&V.view==='patient')?'on':''}" data-act="go" data-v="${k}">${t}</button>`).join('');
-  $('#clock').textContent=nowHM();
+  $('#clock').textContent=nowHM();$('#nmBtn').textContent=namesOn()?'Ukryj nazwiska':'Pokaż nazwiska';
   renderBanners();
   const f={intakes:vIntakes,home:vHome,day:vDay,week:vWeek,month:vMonth,patients:vPatients,patient:vPatient,opinions:vOpinions,settings:vSettings}[V.view];
   $('#view').innerHTML=f();
-  bindPads();decorateWriting();
+  bindPads();decorateWriting();mountAsystent();
 }
+/* ---------- NAZWISKA I KODY ----------
+   Psycholog wpisuje imię i nazwisko, planer nadaje kod. Nazwisko leży w zaszyfrowanych danych (S.identity),
+   widać je tylko na ekranie; do Kalendarza Google i kopiowanych tekstów idzie kod. */
+const nz=s=>String(s||'').toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const fullName=p=>{const id=p&&S.identity[p.id];return id?[id.first,id.last].filter(Boolean).join(' ').trim():''};
+const namesOn=()=>S.settings.showNames===true;
+const lab=p=>p?(namesOn()&&fullName(p))||p.code:'?';
+/* krótko do wąskich kolumn: Nowak J. */
+const labS=p=>{const id=p&&S.identity[p.id];return p&&namesOn()&&id&&id.last?`${id.last}${id.first?' '+id.first[0].toUpperCase()+'.':''}`:lab(p)};
+const labCode=p=>p?(namesOn()&&fullName(p)?`${fullName(p)} · ${p.code}`:p.code):'?';
+function setName(p,v){const w=String(v||'').trim().split(/\s+/).filter(Boolean),id=S.identity[p.id]||(S.identity[p.id]={});id.last=w.length>1?w.pop():'';id.first=w.join(' ');delete id.aliases}
+const sortKey=p=>{const id=S.identity[p.id]||{};return namesOn()&&fullName(p)?`${id.last||''} ${id.first||id.aliases||''}`.trim():'~'+p.code};
+const byName=(a,b)=>sortKey(a).localeCompare(sortKey(b),'pl',{numeric:true});
+function matchP(p,q){const w=nz(q).split(/\s+/).filter(Boolean);if(!w.length)return true;const words=nz(`${fullName(p)} ${p.tags||''}`).split(/[\s,-]+/),code=nz(p.code);
+  return w.every(x=>code.includes(x)||(/^\d+$/.test(x)&&Number(code.replace(/\D/g,''))===Number(x))||words.some(y=>y.startsWith(x)))}
+const findP=(q,all)=>S.patients.filter(p=>(all||p.status!=='zakonczony')&&matchP(p,q)).sort(byName);
+const nameList=()=>S.patients.map(p=>({p,first:(S.identity[p.id]||{}).first||'',last:(S.identity[p.id]||{}).last||'',full:fullName(p)})).filter(x=>x.full);
+/* kody w tytułach zadań pokazuj jako nazwiska, a na zewnątrz wysyłaj odwrotnie: nazwiska jako kody */
+const titleShow=t=>{let o=String(t||'');if(namesOn())S.patients.forEach(p=>{const n=fullName(p);if(n&&o.includes(p.code))o=o.replace(new RegExp('(?<![\\w-])'+p.code.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![\\w])','g'),()=>n)});return o};
+const titleOut=t=>ASYSTENT.coded(String(t||''),nameList());
+function rowP(p,act){const n=sessOf(p.id).filter(s=>s.date>=today()&&s.status==='zaplanowana').pop();
+  return `<button type="button" class="prow" data-act="${act}" data-id="${p.id}"><i style="background:${p.color}"></i><span class="grow"><b>${esc(lab(p))}</b>${namesOn()&&fullName(p)?`<span class="badge">${esc(p.code)}</span>`:''}${p.status!=='aktywny'?`<span class="badge">${esc(Object.fromEntries(PSTAT)[p.status])}</span>`:''}</span><span class="small muted">${n?esc(fmtShort(n.date).slice(0,5))+' '+esc(n.time):''}</span></button>`}
+function findModal(){openModal(`<h2>Znajdź pacjenta</h2><input type="text" id="fndQ" placeholder="imię, nazwisko albo kod" autocomplete="off" autocapitalize="words" style="margin-top:12px"><div id="fndR" class="prows"></div>`);
+  const go=()=>{const q=$('#fndQ').value,l=findP(q,true);$('#fndR').innerHTML=(q.trim()?l.slice(0,30):l.filter(p=>p.status==='aktywny').slice(0,12)).map(p=>rowP(p,'findPick')).join('')||'<p class="muted">Nie ma takiej osoby.</p>'};
+  $('#fndQ').oninput=e=>{e.stopPropagation();go()};$('#fndQ').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#fndR .prow')?.click()}};go();setTimeout(()=>$('#fndQ')?.focus(),40)}
+function addPerson(name,extra){const p=newPatientObj(nextCode(),extra);setName(p,name);return p}
+/* wybór pacjenta w oknie sesji */
+function pickSet(id){const f=$('#sForm');if(!f)return;const p=pat(id);f.elements.patientId.value=id||'';$('#pkQ').value=p?labCode(p):'';$('#pkR').innerHTML=''}
+function pickBind(isNew){const i=$('#pkQ');if(!i)return;
+  const go=()=>{const q=i.value.trim(),l=q?findP(q).slice(0,6):findP('').slice(0,6);
+    $('#pkR').innerHTML=l.map(p=>rowP(p,'pickP')).join('')+(q.length>2&&/^[^\d]+$/.test(q)&&!S.patients.some(p=>nz(fullName(p))===nz(q))?`<button type="button" class="prow new" data-act="pickNew"><i></i><span class="grow"><b>+ nowy pacjent: ${esc(q)}</b></span><span class="small muted">kod ${esc(nextCode())}</span></button>`:'')};
+  i.oninput=e=>{e.stopPropagation();$('#sForm').elements.patientId.value='';go()};i.onfocus=()=>{i.select();if(!$('#sForm').elements.patientId.value)go()};
+  i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#pkR .prow')?.click()}};i.dataset.isnew=isNew?'1':''}
+function pickDone(p){pickSet(p.id);if($('#pkQ').dataset.isnew){const f=$('#sForm');if(MODES.includes(p.mode))f.elements.mode.value=p.mode;f.elements.fee.value=p.fee}}
+
+/* „jednym zdaniem” – asystent.js; działa lokalnie, zapisuje dopiero po potwierdzeniu */
+let AS_UI=null,AS_TXT='',AS_PUSH=Promise.resolve();
+function mountAsystent(){const h=$('#asystent');AS_UI?.destroy();AS_UI=null;if(!h)return;
+  const mark=l=>{if(S.settings.gcalClientId)l.forEach(x=>x.gcalDirty=true)};
+  AS_UI=ASYSTENT.mount(h,{heading:'Napisz jednym zdaniem',placeholder:'np. Anna Kowalska wtorek 16:00, opisać sesję Nowaka, jutro 10:00 telefon do szkoły',
+    hint:'Pisz nazwisko albo kod. Nowej osobie planer sam nada kod. Nazwiska zostają na tym urządzeniu.',
+    example:DEMO?'Karolina Lis wtorek 18:00, Zielińska odwołana, opisać sesję Nowaka, jutro 10:00 telefon do szkoły':null,
+    state:()=>S,env:()=>({today:today(),now:nowHM(),dur:Number(S.settings.dur)||50,modes:MODES,fee:S.settings.fee,names:nameList(),label:lab,show:titleShow,nextCode:nextCode(),mkPatient:(Z,code,name)=>{if(Z!==S)return{id:uid(),code};const p=newPatientObj(S.patients.some(x=>x.code===code)?nextCode():code);if(name)setName(p,name);return p},dropPatient:p=>{delete S.identity[p.id]}}),
+    text:AS_TXT,onText:t=>AS_TXT=t,
+    commit:r=>{const l=r.map(x=>x.created||x.changed).filter(Boolean);mark(l);save();renderHomeRest();AS_PUSH=gcalAuto(l)},
+    before:()=>AS_PUSH,
+    undo:async r=>{const ch=r.map(x=>x.changed).filter(Boolean),del=r.map(x=>x.created).filter(x=>x&&x.gcalId);mark(ch);save();renderHomeRest();
+      if(del.length&&!G.token)toast('Usuń też wydarzenie w Kalendarzu Google (brak połączenia)',4000);
+      else for(const x of del)await gFetch(calPath()+'/'+encodeURIComponent(x.gcalId),{method:'DELETE'}).catch(()=>{});
+      gcalAuto(ch)}})}
+/* odświeża Home pod asystentem, nie ruszając jego kart */
+function renderHomeRest(){const old=$('#view .home');if(!old)return;const t=document.createElement('div');t.innerHTML=vHome();old.replaceWith(t.querySelector('.home'))}
 function renderBanners(){
   const b=[];const lb=S.settings.lastBackup;
   const days=lb?Math.floor((Date.now()-new Date(lb))/864e5):null;
@@ -543,14 +605,14 @@ function renderBanners(){
   $('#banners').innerHTML=b.join('');
 }
 function chip(s,showDate){const p=pat(s.patientId);return `<button class="chip ${stClass(s)}" style="--c:${p?.color||'#999'}" data-act="openSession" data-id="${s.id}">
-  <b>${showDate?esc(fmtShort(s.date))+' ':''}${esc(s.time)}</b><span class="code">${esc(p?.code||'?')}</span><span class="small">${esc(s.type)}${s.mode==='Online'?' · online':''}</span><span class="st">${esc(STATUS_TXT[s.status]||s.status)}</span></button>`}
+  <b>${showDate?esc(fmtShort(s.date))+' ':''}${esc(s.time)}</b><span class="code">${esc(lab(p))}</span><span class="small">${esc(s.type)}${s.mode==='Online'?' · online':''}</span><span class="st">${esc(STATUS_TXT[s.status]||s.status)}</span></button>`}
 
 const TICONS=[['☕','przerwa / kawa'],['🍽️','obiad'],['🏝️','urlop'],['📃','dokument'],['📝','opinia / notatki'],['📞','telefon'],['✉️','mail'],['👥','spotkanie'],['🧠','superwizja'],['🎓','szkolenie'],['💻','online'],['🚗','dojazd'],['🧾','faktury / księgowość'],['🏥','lekarz'],['🛒','zakupy'],['🏃‍♀️','ruch / sport'],['📚','nauka'],['🎂','urodziny'],['🏠','dom / rodzina'],['⭐','ważne']];
 const TGUESS=[[/urlop|wakacj|wolne/i,'🏝️'],[/kaw|przerw/i,'☕'],[/obiad|lunch|jedzen/i,'🍽️'],[/opini|raport|notatk/i,'📝'],[/dokument|pism|wniosek|umow/i,'📃'],[/telefon|zadzwo/i,'📞'],[/mail|e-mail|napis/i,'✉️'],[/superwizj/i,'🧠'],[/szkoleni|warsztat|kurs|webinar/i,'🎓'],[/spotkani|zebrani|rada/i,'👥'],[/dojazd|wyjazd|podróż/i,'🚗'],[/faktur|księgow|ZUS|KRUS|podat/i,'🧾'],[/lekarz|wizyta u|badani/i,'🏥'],[/zakup/i,'🛒'],[/trening|siłown|spacer|basen|kajak/i,'🏃‍♀️'],[/urodzin|imienin/i,'🎂'],[/studi|nauk|egzamin|czyta/i,'📚']];
 const iconOf=t=>t.icon==='-'?'':(t.icon||(TGUESS.find(([r])=>r.test(t.title||''))||[])[1]||'');
 const tRange=t=>t.allDay?'cały dzień':`${t.time}–${addMin(t.date,t.time,t.dur||30).time}`;
 function taskChip(t,showDate){const ic=iconOf(t);return `<button class="chip task ${t.done?'done':''} ${t.allDay?'allday':''}" data-act="openTask" data-id="${t.id}">
-  <span class="tick" data-act="taskToggle" data-id="${t.id}" role="checkbox" aria-checked="${t.done?'true':'false'}" aria-label="zrobione"></span>${ic?`<span class="ico">${ic}</span>`:''}${t.allDay&&!showDate?'':`<b>${showDate?esc(fmtShort(t.date))+' ':''}${esc(tRange(t))}</b>`}<span class="tt">${esc(t.title)}</span></button>`}
+  <span class="tick" data-act="taskToggle" data-id="${t.id}" role="checkbox" aria-checked="${t.done?'true':'false'}" aria-label="zrobione"></span>${ic?`<span class="ico">${ic}</span>`:''}${t.allDay&&!showDate?'':`<b>${showDate?esc(fmtShort(t.date))+' ':''}${esc(tRange(t))}</b>`}<span class="tt">${esc(titleShow(t.title))}</span></button>`}
 /* ---------- oś czasu ---------- */
 const toMin=hm=>{const[h,m]=hm.split(':').map(Number);return h*60+m};
 function layoutLanes(list){list.sort((a,b)=>a.s-b.s||b.e-a.e);let cl=[],end=-1;const out=[];
@@ -571,8 +633,8 @@ function timeline(dates,H){const st=S.settings,t=today();
     let slots='';for(let h=h0;h<h1;h++)for(const m of ['00','30'])slots+=`<div class="slot ${m==='30'?'half':''}" style="height:calc(var(--h)/2)" data-act="newAt" data-d="${d}" data-time="${pad(h)}:${m}"></div>`;
     const evs=layoutLanes(blocks[ci]).map(b=>{const top=px(b.s),hgt=Math.max(px(b.e)-top-2,20),pos=`top:${top+1}px;height:${hgt}px;left:calc(${b.lane}/${b.n}*100% + 2px);width:calc(100%/${b.n} - 4px)`;
       const big=hgt>=40;
-      if(b.k==='s'){const s=b.x,p=pat(s.patientId);return `<button class="ev ${stClass(s)}" style="${pos};--c:${p?.color||'#999'}" data-act="openSession" data-id="${s.id}"><span class="in"><span class="t1"><b>${esc(s.time)}</b> <span class="code">${esc(p?.code||'?')}</span></span>${big?`<span class="t2">${esc(s.type)}${s.mode==='Online'?' · online':''} · ${esc(STATUS_TXT[s.status]||s.status)}</span>`:''}</span></button>`}
-      const x=b.x,ic=iconOf(x);return `<button class="ev task ${x.done?'done':''}" style="${pos}" data-act="openTask" data-id="${x.id}"><span class="tick" data-act="taskToggle" data-id="${x.id}" role="checkbox" aria-checked="${x.done}" aria-label="zrobione"></span><span class="in"><span class="t1">${ic?`<span class="ico">${ic}</span> `:''}<span class="tt">${esc(x.title)}</span></span>${big?`<span class="t2">${esc(tRange(x))}</span>`:''}</span></button>`}).join('');
+      if(b.k==='s'){const s=b.x,p=pat(s.patientId);return `<button class="ev ${stClass(s)}" style="${pos};--c:${p?.color||'#999'}" data-act="openSession" data-id="${s.id}"><span class="in"><span class="t1"><b>${esc(s.time)}</b> <span class="code">${esc(dates.length>1?labS(p):lab(p))}</span></span>${big?`<span class="t2">${esc(s.type)}${s.mode==='Online'?' · online':''} · ${esc(STATUS_TXT[s.status]||s.status)}</span>`:''}</span></button>`}
+      const x=b.x,ic=iconOf(x);return `<button class="ev task ${x.done?'done':''}" style="${pos}" data-act="openTask" data-id="${x.id}"><span class="tick" data-act="taskToggle" data-id="${x.id}" role="checkbox" aria-checked="${x.done}" aria-label="zrobione"></span><span class="in"><span class="t1">${ic?`<span class="ico">${ic}</span> `:''}<span class="tt">${esc(titleShow(x.title))}</span></span>${big?`<span class="t2">${esc(tRange(x))}</span>`:''}</span></button>`}).join('');
     const now=d===t&&nowM>=h0*60&&nowM<=h1*60?`<div class="now" style="top:${px(nowM)}px"></div>`:'';
     html+=`<div class="col ${d===t&&dates.length>1?'today':''}">${slots}${evs}${now}</div>`});
   return html+'</div></div>'}
@@ -603,7 +665,7 @@ function vHome(){const t=today(),ss=sessOn(t).filter(s=>!isCancel(s)),tk=tasksOn
     ['Pacjenci',`${active} aktywnych kodów`,ICON.people,'go','patients','var(--soft3)'],['Do opisania',`${noNote.length} sesji bez opisu`,ICON.pen,'go','day','#fff'],
     ['Opinie',`${drafts.length} szkiców`,ICON.doc,'go','opinions','var(--soft2)'],['Pierwsze wizyty',`${dxN} wywiadów`,ICON.test,'go','intakes','#fff'],
     ['Płatności',`${unpaid.length} nieopłaconych`,ICON.pay,'go','month','var(--soft2)'],['Kopia zapasowa','zaszyfrowany plik',ICON.lock,'backupNow','','var(--soft3)']];
-  return `<div class="home"><section>
+  return `<div id="asystent" style="margin-bottom:22px"></div><div class="home"><section>
     <div class="hero"><div><div class="eyebrow">${esc(DNI[dow(t)])}, ${parseYmd(t).getDate()} ${MIES_D[parseYmd(t).getMonth()]}</div><h1>Dzień <mark>dobry</mark></h1><p>${ss.length?`Dziś ${ss.length} ${ss.length===1?'sesja':ss.length<5?'sesje':'sesji'}`:'Dziś bez sesji'}${tk.length?` i ${tk.length} ${tk.length===1?'zadanie':tk.length<5?'zadania':'zadań'}`:''}.</p></div>${ART('biurko')}</div>
     <div class="kpis"><button class="kpi" data-act="go" data-v="day"><b>${ss.length}</b><span>sesji dziś</span></button>
      <button class="kpi" data-act="go" data-v="day"><b style="color:var(--accent)">${tk.length}</b><span>zadań dziś</span></button>
@@ -619,14 +681,14 @@ function vHome(){const t=today(),ss=sessOn(t).filter(s=>!isCancel(s)),tk=tasksOn
    </section></div>`}
 
 /* ---------- WYWIADY ---------- */
-function vIntakes(){const rows=S.patients.slice().sort((a,b)=>a.code.localeCompare(b.code,'pl',{numeric:true}));
+function vIntakes(){const rows=S.patients.slice().sort(byName);
   const withI=rows.filter(p=>p.intake),without=rows.filter(p=>!p.intake&&p.status!=='zakonczony');
   return `<div class="pagehead"><h1>Wywiady – pierwsze wizyty</h1><button class="btn or" data-act="newIntake">+ Nowy pacjent i wywiad</button></div>
    <div class="card"><h3>Przeprowadzone wywiady</h3>${withI.length?`<div class="list">${withI.map(p=>{const R=KLIN.analyze(p.intake);
-     return `<div class="item" data-act="openIntake" data-id="${p.id}"><b style="min-width:70px;font-family:var(--serif);font-size:20px;color:var(--deep)">${esc(p.code)}</b>
+     return `<div class="item" data-act="openIntake" data-id="${p.id}"><b style="min-width:70px;font-family:var(--serif);font-size:20px;color:var(--deep)">${esc(lab(p))}</b>
       <span class="grow"><span class="small">${esc(KLIN.TEMPLATES[p.intake.tpl].name)} · ${esc(fmtShort(p.intake.date))}</span><br><span class="small muted ellip" style="display:block">${esc(R.findings.filter(f=>f.id!=='none').map(f=>f.area).join(', '))}</span></span>
       ${R.s.phqDone?`<span class="badge">PHQ-9 ${R.s.phq}</span>`:''}${R.s.gadDone?`<span class="badge">GAD-7 ${R.s.gad}</span>`:''}${R.risk.lvl>=2?'<span class="badge" style="background:#F8E1DC">ryzyko</span>':''}</div>`}).join('')}</div>`:'<p class="muted">Brak wywiadów.</p>'}</div>
-   <div class="card"><h3>Aktywni pacjenci bez wywiadu</h3>${without.length?`<div class="list">${without.map(p=>`<div class="item" data-act="openIntake" data-id="${p.id}"><b style="min-width:70px">${esc(p.code)}</b><span class="grow small muted">${esc(p.group)} · od ${esc(fmtShort(p.start))}</span><span class="small">rozpocznij wywiad →</span></div>`).join('')}</div>`:'<p class="muted">Wszyscy aktywni pacjenci mają wywiad.</p>'}</div>`}
+   <div class="card"><h3>Aktywni pacjenci bez wywiadu</h3>${without.length?`<div class="list">${without.map(p=>`<div class="item" data-act="openIntake" data-id="${p.id}"><b style="min-width:70px">${esc(lab(p))}</b><span class="grow small muted">${esc(p.group)} · od ${esc(fmtShort(p.start))}</span><span class="small">rozpocznij wywiad →</span></div>`).join('')}</div>`:'<p class="muted">Wszyscy aktywni pacjenci mają wywiad.</p>'}</div>`}
 
 /* ---------- DZIEŃ ---------- */
 function vDay(){
@@ -644,14 +706,14 @@ function vDay(){
      ${hours}
      <div class="small muted" style="margin-top:6px">Dotknij godziny (lub pół godziny), aby dodać sesję albo zadanie. Kółko przy zadaniu odhacza je jako zrobione.</div></section>
    <aside>
-    ${late.length?`<div class="sticky" style="--c:var(--soft3)"><h3>Zaległe zadania</h3>${late.slice(0,8).map(x=>`<div class="todo"><input type="checkbox" data-act="taskToggle" data-id="${x.id}"><span><b>${esc(fmtShort(x.date))} ${esc(x.time)}</b> · ${esc(x.title)}</span><button class="linkbtn" data-act="taskMove" data-id="${x.id}">na dziś</button></div>`).join('')}</div>`:''}
-    ${toConfirm.length?`<div class="sticky" style="--c:var(--soft3)"><h3>Czy się odbyły?</h3>${toConfirm.slice(0,8).map(s=>`<div class="todo"><span><b>${esc(fmtShort(s.date))} ${esc(s.time)}</b> · ${esc(pat(s.patientId)?.code||'?')}</span>
+    ${late.length?`<div class="sticky" style="--c:var(--soft3)"><h3>Zaległe zadania</h3>${late.slice(0,8).map(x=>`<div class="todo"><input type="checkbox" data-act="taskToggle" data-id="${x.id}"><span><b>${esc(fmtShort(x.date))} ${esc(x.time)}</b> · ${esc(titleShow(x.title))}</span><button class="linkbtn" data-act="taskMove" data-id="${x.id}">na dziś</button></div>`).join('')}</div>`:''}
+    ${toConfirm.length?`<div class="sticky" style="--c:var(--soft3)"><h3>Czy się odbyły?</h3>${toConfirm.slice(0,8).map(s=>`<div class="todo"><span><b>${esc(fmtShort(s.date))} ${esc(s.time)}</b> · ${esc(lab(pat(s.patientId)))}</span>
       <button class="btn sm or" data-act="quickStatus" data-id="${s.id}" data-s="odbyta">tak</button><button class="btn sm" data-act="openSession" data-id="${s.id}">inne…</button></div>`).join('')}</div>`:''}
     <div class="row" style="align-items:stretch;margin-bottom:14px">
-     <div class="sticky" style="--c:var(--soft3);margin:0"><div class="eyebrow">Do opisania</div>${noNote.length?noNote.slice(0,4).map(s=>`<div class="todo"><span><b>${esc(pat(s.patientId)?.code||'?')}</b> · ${esc(fmtShort(s.date))}</span><button class="linkbtn" data-act="openSession" data-id="${s.id}">opisz</button></div>`).join(''):'<p class="small">Wszystko opisane.</p>'}</div>
-     <div class="sticky" style="--c:var(--soft2);margin:0"><div class="eyebrow">Płatności dziś</div><div class="bigday" style="font-size:36px">${money(sum)}</div><div class="small">${unp.length?unp.length+' nieopłacona · '+unp.map(s=>esc(pat(s.patientId)?.code||'?')).join(', '):'wszystkie opłacone'}</div></div></div>
+     <div class="sticky" style="--c:var(--soft3);margin:0"><div class="eyebrow">Do opisania</div>${noNote.length?noNote.slice(0,4).map(s=>`<div class="todo"><span><b>${esc(lab(pat(s.patientId)))}</b> · ${esc(fmtShort(s.date))}</span><button class="linkbtn" data-act="openSession" data-id="${s.id}">opisz</button></div>`).join(''):'<p class="small">Wszystko opisane.</p>'}</div>
+     <div class="sticky" style="--c:var(--soft2);margin:0"><div class="eyebrow">Płatności dziś</div><div class="bigday" style="font-size:36px">${money(sum)}</div><div class="small">${unp.length?unp.length+' nieopłacona · '+unp.map(s=>esc(lab(pat(s.patientId)))).join(', '):'wszystkie opłacone'}</div></div></div>
     <div class="card"><h3>Do zrobienia bez godziny</h3>
-      ${D.prio.map((x,i)=>`<div class="todo ${x.done?'done':''}"><input type="checkbox" ${x.done?'checked':''} data-act="prioToggle" data-i="${i}"><span>${esc(x.t)}</span><button class="linkbtn" data-act="prioDel" data-i="${i}">×</button></div>`).join('')}
+      ${D.prio.map((x,i)=>`<div class="todo ${x.done?'done':''}"><input type="checkbox" ${x.done?'checked':''} data-act="prioToggle" data-i="${i}"><span>${esc(titleShow(x.t))}</span><button class="linkbtn" data-act="prioDel" data-i="${i}">×</button></div>`).join('')}
       <form data-form="prioAdd" class="row" style="margin-top:8px"><input type="text" name="t" placeholder="dodaj zadanie…"><button class="btn sm auto">+</button></form></div>
     <div class="card"><h3>Notatki dnia</h3><textarea class="lined" data-bind="day:reflection" rows="4">${esc(D.reflection)}</textarea></div>
    </aside></div>`;
@@ -683,25 +745,26 @@ function vMonth(){
   <div class="month ${V.paint?'painting':''}">${DNI_K.map(x=>`<div class="mdow">${x}</div>`).join('')}
    ${cells.map(c=>{const cs=itemsOn(c).filter(it=>it.k==='t'||!isCancel(it.x)),mk=S.days[c]?.mark;return `<div class="mcell ${parseYmd(c).getMonth()!==m?'out':''} ${c===t?'today':''} ${mk?'mk-'+mk:''}" data-act="${V.paint?'paintDay':'openDay'}" data-d="${c}">
      <span class="d">${parseYmd(c).getDate()}</span>${cs.length?` <span class="badge">${cs.length}</span>`:''}
-     ${cs.slice(0,4).map(({k,x})=>k==='s'?`<span class="mini" style="--c:${pat(x.patientId)?.color||'#999'}">${esc(x.time)} ${esc(pat(x.patientId)?.code||'?')}</span>`:`<span class="mini t ${x.done?'done':''}">${iconOf(x)} ${x.allDay?'':esc(x.time)+' '}${esc(x.title)}</span>`).join('')}${cs.length>4?`<span class="small">+${cs.length-4}</span>`:''}</div>`}).join('')}</div>
+     ${cs.slice(0,4).map(({k,x})=>k==='s'?`<span class="mini" style="--c:${pat(x.patientId)?.color||'#999'}">${esc(x.time)} ${esc(labS(pat(x.patientId)))}</span>`:`<span class="mini t ${x.done?'done':''}">${iconOf(x)} ${x.allDay?'':esc(x.time)+' '}${esc(titleShow(x.title))}</span>`).join('')}${cs.length>4?`<span class="small">+${cs.length-4}</span>`:''}</div>`}).join('')}</div>
   <div class="stats"><div class="stat"><b>${done.length}</b>odbytych sesji</div><div class="stat"><b>${ms.filter(isCancel).length}</b>odwołań / nieob.</div>
    <div class="stat"><b>${money(income)}</b>za odbyte</div><div class="stat"><b>${unpaid.length}</b>nieopłaconych</div></div>
-  ${unpaid.length?`<div class="card"><h3>Nieopłacone</h3><div class="list">${unpaid.map(s=>`<div class="item" data-act="openSession" data-id="${s.id}"><span class="grow">${esc(fmtShort(s.date))} · ${esc(pat(s.patientId)?.code||'?')} · ${esc(s.type)}</span><b>${money(s.fee)}</b></div>`).join('')}</div></div>`:''}
+  ${unpaid.length?`<div class="card"><h3>Nieopłacone</h3><div class="list">${unpaid.map(s=>`<div class="item" data-act="openSession" data-id="${s.id}"><span class="grow">${esc(fmtShort(s.date))} · ${esc(lab(pat(s.patientId)))} · ${esc(s.type)}</span><b>${money(s.fee)}</b></div>`).join('')}</div></div>`:''}
   <div class="cloud"><h3>Notatki miesiąca</h3><textarea class="lined" rows="3" data-bind="month:intent" data-ym="${ym}">${esc(M.intent)}</textarea></div>`;
 }
 /* ---------- PACJENCI ---------- */
 function vPatients(){
   const q=V.q.trim().toLowerCase();const t=today();
-  const list=S.patients.filter(p=>(V.pfilter==='all'||p.status===V.pfilter)&&(!q||p.code.toLowerCase().includes(q)||(p.tags||'').toLowerCase().includes(q))).sort((a,b)=>a.code.localeCompare(b.code,'pl',{numeric:true}));
+  const list=S.patients.filter(p=>(V.pfilter==='all'||p.status===V.pfilter)&&(!q||matchP(p,q))).sort(byName);const noNm=S.patients.filter(p=>!fullName(p)&&p.status!=='zakonczony');
   return `<div class="pagehead"><h1>Pacjenci</h1><button class="btn or" data-act="newPatient">+ Nowy pacjent</button></div>
-  <div class="row" style="margin-bottom:12px"><input type="text" placeholder="szukaj po kodzie lub tagu…" value="${esc(V.q)}" data-act-input="search">
+  <div class="row" style="margin-bottom:12px"><input type="text" placeholder="szukaj: imię, nazwisko, kod lub tag…" value="${esc(V.q)}" data-act-input="search">
    <select class="auto" data-act-change="pfilter" style="width:auto">${[['aktywny','aktywni'],['oczekujacy','oczekujący'],['zakonczony','zakończeni'],['all','wszyscy']].map(([k,t])=>`<option value="${k}" ${V.pfilter===k?'selected':''}>${t}</option>`).join('')}</select></div>
+  ${noNm.length&&!q?`<details class="card" ${noNm.length<12?'open':''}><summary style="cursor:pointer;font-weight:600">Dopisz nazwiska do kodów (${noNm.length})</summary><div style="display:grid;gap:10px;margin-top:12px">${noNm.map(p=>{const l=sessOf(p.id)[0];return `<div class="row" style="align-items:center"><span><b>${esc(p.code)}</b> <span class="small muted">${esc(p.group)}${l?' · sesja '+esc(fmtShort(l.date))+' '+esc(l.time):''}${p.reason?' · '+esc(p.reason.slice(0,60)):''}</span></span><input type="text" data-bind="nm:${p.id}" aria-label="Imię i nazwisko dla ${esc(p.code)}" placeholder="imię i nazwisko" autocomplete="off" autocapitalize="words"></div>`}).join('')}</div></details>`:''}
   ${list.length?`<div class="pgrid">${list.map(p=>{const ss=sessOf(p.id);const next=ss.filter(s=>s.date>=t&&s.status==='zaplanowana').pop();const last=ss.find(s=>s.status==='odbyta');
-    return `<button class="pcard" style="--c:${p.color}" data-act="openPatient" data-id="${p.id}"><div class="code">${esc(p.code)}</div>
+    return `<button class="pcard" style="--c:${p.color}" data-act="openPatient" data-id="${p.id}"><div class="code ${namesOn()&&fullName(p)?'nm':''}">${esc(lab(p))}</div>${namesOn()&&fullName(p)?`<span class="badge">${esc(p.code)}</span>`:''}
      <span class="badge ${p.status}">${esc(Object.fromEntries(PSTAT)[p.status])}</span><span class="badge">${esc(p.group)}</span>
      <div class="small" style="margin-top:6px">${next?'następna: <b>'+esc(fmtShort(next.date))+' '+esc(next.time)+'</b>':'brak zaplanowanej'}<br>${last?'ostatnia: '+esc(fmtShort(last.date)):''} · sesji: ${ss.filter(s=>s.status==='odbyta').length}</div>
      ${p.tags?`<div class="small muted ellip">${esc(p.tags)}</div>`:''}</button>`}).join('')}</div>`
-   :`<div class="cloud" style="text-align:center">${ART('pusty').replace('class="art"','class="art" style="max-width:220px;margin:0 auto"')}Brak pacjentów w tym widoku. Dodaj pierwszego. Każdy pacjent ma tylko swój kod, a dane tożsamości trafiają do zaszyfrowanego sejfu.</div>`}`;
+   :`<div class="cloud" style="text-align:center">${ART('pusty').replace('class="art"','class="art" style="max-width:220px;margin:0 auto"')}Brak pacjentów w tym widoku. Dodaj pierwszego. Wpisujesz imię i nazwisko, a planer sam nadaje kod.</div>`}`;
 }
 function retentionInfo(p){
   if(p.status!=='zakonczony'||!p.end)return null;
@@ -716,7 +779,8 @@ function vPatient(){
   let body='';
   if(V.ptab==='przeglad'){const ret=retentionInfo(p);
     body=`<div class="grid2">
-     <div><label>Kod pacjenta</label><input type="text" value="${esc(p.code)}" data-bind="p:code"></div>
+     <div><label>Imię i nazwisko</label><input type="text" value="${esc(namesOn()?fullName(p):'')}" ${namesOn()?'data-bind="nm:full"':'disabled placeholder="nazwiska są ukryte"'} autocomplete="off" autocapitalize="words"></div>
+     <div><label>Kod (nadany przez planer)</label><input type="text" value="${esc(p.code)}" data-bind="p:code"></div>
      <div><label>Status</label><select data-bind="p:status">${PSTAT.map(([k,t])=>`<option value="${k}" ${p.status===k?'selected':''}>${t}</option>`).join('')}</select></div>
      <div><label>Grupa</label><select data-bind="p:group">${GROUPS.map(g=>`<option ${p.group===g?'selected':''}>${g}</option>`).join('')}</select></div>
      <div><label>Forma</label><select data-bind="p:mode">${MODES.map(g=>`<option ${p.mode===g?'selected':''}>${g}</option>`).join('')}</select></div>
@@ -755,21 +819,21 @@ function vPatient(){
       body=`<div class="vault"><h3>Sejf tożsamości jest zamknięty</h3><p>Tu są dane wymagane w dokumentacji psychologicznej (art. 28 ustawy o zawodzie psychologa). Wpisz hasło, aby je zobaczyć (otwiera się na 5 minut).</p>
        <form data-form="vaultOpen" class="row"><input type="password" name="pw" autocomplete="current-password" placeholder="hasło"><button class="btn or auto">Otwórz sejf</button></form></div>`;
     }else{const id=S.identity[p.id]||{};
-      body=`<div class="vault"><h3>Sejf tożsamości · ${esc(p.code)}</h3><p class="small">Widoczne tylko tu i na wydruku dokumentacji. Nigdy nie trafia do kalendarza ani do tekstów kopiowanych do opinii.</p>
+      body=`<div class="vault"><h3>Sejf tożsamości · ${esc(p.code)}</h3><p class="small">PESEL, adres i telefon widać tylko tu i na wydruku. Nazwisko widzisz też w planerze, gdy nazwiska są włączone. Nic z sejfu nie trafia do szkiców opinii.</p>
        <div class="grid2">${ID_FIELDS.map(([k,t,ty])=>`<div><label>${t}</label><input type="${ty||'text'}" value="${esc(id[k])}" data-bind="id:${k}"></div>`).join('')}</div>
        <div style="text-align:right;margin-top:10px"><button class="btn sm" data-act="vaultClose">Zamknij sejf</button></div></div>`;
     }
   }
   const nxt=sessOf(p.id).filter(s=>s.date>=today()&&s.status==='zaplanowana').pop();
   return `<div class="pagehead"><button class="btn sm" data-act="go" data-v="patients">‹ pacjenci</button><span class="eyebrow">Pacjenci › karta</span></div>
-   <div class="phead" style="--c:${p.color}"><div class="ring">${esc(p.code)}</div><div style="flex:1"><div class="dayname" style="font-size:22px">kod pacjenta</div>
+   <div class="phead" style="--c:${p.color}"><div class="ring">${esc(p.code)}</div><div style="flex:1"><div class="dayname" style="font-size:22px">${esc(namesOn()&&fullName(p)||'kod pacjenta')}</div>
     <div style="margin-top:6px"><span class="badge ${p.status}" style="background:#fff">${esc(Object.fromEntries(PSTAT)[p.status])}</span><span class="badge" style="background:#fff">${esc(p.group)}</span><span class="badge" style="background:#fff">${esc(p.mode)}</span>${p.start?`<span class="badge" style="background:#fff">od ${esc(fmtShort(p.start))}</span>`:''}</div></div>
     <div class="stat" style="min-width:0"><b>${sessOf(p.id).filter(s=>s.status==='odbyta').length}</b>sesji</div><div class="stat" style="min-width:0"><b>${nxt?esc(fmtShort(nxt.date).slice(0,5)):'–'}</b>następna</div></div>
    <div class="ptabs">${tabs.map(([k,t])=>`<button class="ptab ${V.ptab===k?'on':''}" data-act="ptab" data-t="${k}">${t}</button>`).join('')}</div>${body}`;
 }
 /* ---------- ZGODY I PODPISY (rysik) ---------- */
 const SIGN_DOCS=[
- ['zgoda','Zgoda na udział w konsultacji / terapii psychologicznej',`Wyrażam zgodę na udział w konsultacjach psychologicznych / terapii prowadzonych przez {psycholog} w {gabinet}.
+ ['zgoda','Zgoda na udział w konsultacji / terapii psychologicznej',`Wyrażam zgodę na udział w konsultacjach psychologicznych / terapii, które prowadzi {psycholog} ({gabinet}).
 Zostałam/em poinformowana/y o celu, przebiegu i zasadach spotkań, o czasie trwania sesji, sposobie odwoływania wizyt oraz o możliwości rezygnacji z pomocy psychologicznej w każdej chwili.
 Wiem, że psycholog jest związany tajemnicą zawodową, od której wyjątki określa ustawa o zawodzie psychologa.`,'Zgoda na terapię'],
  ['rodo','Potwierdzenie zapoznania się z informacją RODO',`Potwierdzam, że zapoznałam/em się z informacją o przetwarzaniu danych osobowych (art. 13 RODO). Administratorem danych jest {gabinet}, {adres}.
@@ -778,7 +842,7 @@ Dane przetwarzane są w celu udzielania świadczeń psychologicznych i prowadzen
 {plan}
 
 Akceptuję powyższe zasady współpracy.`,'Kontrakt'],
- ['przedstawiciel','Zgoda przedstawiciela ustawowego (osoba małoletnia)',`Jako przedstawiciel ustawowy pacjenta oznaczonego kodem {kod} wyrażam zgodę na udzielanie mu świadczeń psychologicznych przez {psycholog} w {gabinet}.
+ ['przedstawiciel','Zgoda przedstawiciela ustawowego (osoba małoletnia)',`Jako przedstawiciel ustawowy pacjenta oznaczonego kodem {kod} wyrażam zgodę na udzielanie mu świadczeń psychologicznych, których udziela {psycholog} ({gabinet}).
 Zostałam/em poinformowana/y o celu i zasadach spotkań.`,'Zgoda rodzica / opiekuna'],
  ['obecnosc','Potwierdzenie udziału w sesji',`Potwierdzam udział w spotkaniu psychologicznym w dniu {data}.`,'Obecność na sesji'],
  ['zalecenia','Potwierdzenie otrzymania zaleceń',`Potwierdzam, że w dniu {data} otrzymałam/em zalecenia po spotkaniu psychologicznym i zostały mi one omówione.`,'Otrzymanie zaleceń']];
@@ -810,7 +874,7 @@ function sigPad(cv){const k=Math.min(2,window.devicePixelRatio||1),r=cv.getBound
       const m=12*k;x0=Math.max(0,x0-m);y0=Math.max(0,y0-m);x1=Math.min(W,x1+m);y1=Math.min(H,y1+m);const bw=x1-x0,bh=y1-y0,sc=Math.min(1,600/bw);
       const o=document.createElement('canvas');o.width=Math.round(bw*sc);o.height=Math.round(bh*sc);o.getContext('2d').drawImage(cv,x0,y0,bw,bh,0,0,o.width,o.height);return o.toDataURL('image/png')}}}
 function signModal(p,kind){const date=today();const D=docOf(kind);
-  const id=Date.now()<vaultOpenUntil?(S.identity[p.id]||{}):{};const nm=[id.first,id.last].filter(Boolean).join(' ');
+  const id=Date.now()<vaultOpenUntil||namesOn()?(S.identity[p.id]||{}):{};const nm=[id.first,id.last].filter(Boolean).join(' ');
   CUR_SIGN={p,kind,date};
   openModal(`<div class="eyebrow">${esc(p.code)} · ${esc(fmtShort(date))}</div><h2>${esc(D[1])}</h2>
    <textarea id="sgText" class="signdoc" rows="7" style="width:100%;border:0;font:inherit;font-size:16px;line-height:1.6;resize:vertical">${esc(signFill(signTpl(kind),p,date))}</textarea>
@@ -824,8 +888,8 @@ function signModal(p,kind){const date=today();const D=docOf(kind);
 function vSigns(p){const L=(p.signs||[]).slice().sort((a,b)=>b.ts-a.ts);
   return `<p class="small muted">Pacjent podpisuje rysikiem na tablecie. Zapisujemy treść dokumentu z chwili podpisu, datę i godzinę – wszystko w zaszyfrowanych danych. Treści wzorów zmienisz w Ustawieniach.</p>
    <div class="row" style="flex-wrap:wrap;gap:8px;margin:8px 0 14px">${allDocs().map(([k,t,_,sh])=>`<button class="btn sm ${k==='zgoda'?'or':''}" data-act="signNew" data-k="${k}" title="${esc(t)}">+ ${esc(sh)}</button>`).join('')}</div>
-   <div class="list signs">${L.map(x=>`<div class="item"><img src="${x.img}" alt="podpis"><span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${esc(fmtShort(x.date))} ${esc(x.time)} · ${x.role==='przedstawiciel'?'przedstawiciel ustawowy':'pacjent/ka'}${x.name?' · '+esc(x.name):''} · ${x.psyImg?'✓ podpis psychologa':'czeka na podpis psychologa'}</span></span>
-     ${x.psyImg?'':`<button class="btn sm task" data-act="signPsy" data-id="${x.id}">Podpisz jako psycholog</button>`}<button class="btn sm" data-act="signPrint" data-id="${x.id}">Drukuj / PDF</button><button class="btn sm danger" data-act="signDel" data-id="${x.id}">usuń</button></div>`).join('')||`<p class="muted">Brak podpisanych dokumentów.</p>`}</div>`}
+   <div class="list signs">${L.map(x=>`<div class="item"><img src="${x.img}" alt="podpis"><span class="grow"><b>${esc(x.title)}</b><br><span class="small muted">${esc(fmtShort(x.date))} ${esc(x.time)} · ${x.role==='przedstawiciel'?'przedstawiciel ustawowy':'pacjent/ka'}${x.name?' · '+esc(x.name):''} · ${x.psyImg?'✓ podpis psychologa':'czeka na podpis psychologa'}</span>${(x.sent||[]).map(z=>`<br><span class="small">${z.how==='Gmail'?'wysłano':'przekazano do poczty'}: ${esc(z.to)}, ${esc(new Date(z.iso).toLocaleString('pl-PL',{dateStyle:'short',timeStyle:'short'}))}${z.pass?` · hasło ${esc(z.pass)}`:''}</span>`).join('')}</span>
+     ${x.psyImg?'':`<button class="btn sm task" data-act="signPsy" data-id="${x.id}">Podpisz jako psycholog</button>`}<button class="btn sm" data-act="signPrint" data-id="${x.id}">Drukuj / PDF</button><button class="btn sm or" data-act="signMail" data-id="${x.id}">Wyślij e-mail</button><button class="btn sm danger" data-act="signDel" data-id="${x.id}">usuń</button></div>`).join('')||`<p class="muted">Brak podpisanych dokumentów.</p>`}</div>`}
 function printSign(p,x){
   doPrint(`${letterhead()}<p style="text-align:right">${esc((S.settings.adres||'').split(',').pop().trim())}, ${esc(fmtShort(x.date))}</p><h1>${esc(x.title)}</h1>${identityBlock(p)}
    <div class="pre" style="margin-top:12px">${esc(x.text)}</div>
@@ -836,11 +900,71 @@ function printSign(p,x){
     ${x.bio?.device?`Urządzenie: ${esc(x.bio.device)}<br>`:''}${x.hash?`Suma kontrolna (SHA-256): <span style="word-break:break-all">${esc(x.hash)}</span>`:''}</div>`)}
 
 /* ---------- OPINIE (zbiorczo) ---------- */
+/* ---------- PODPISANY DOKUMENT NA E-MAIL ----------
+   PDF powstaje na tablecie (lib/), szyfrowany AES-256, gdy włączone jest hasło. Wysyłka: Gmail (gdy włączony) albo systemowe „Udostępnij”. */
+let PDFLIB=null,MAIL=null;
+const loadJs=u=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=u;s.onload=res;s.onerror=()=>rej(new Error('Nie udało się wczytać modułu PDF'));document.head.appendChild(s)});
+function pdfReady(){return PDFLIB||(PDFLIB=(async()=>{await loadJs('lib/pdf-lib.min.js');await loadJs('lib/fontkit.umd.min.js');const f=u=>fetch(u).then(r=>{if(!r.ok)throw new Error('Brak kroju pisma');return r.arrayBuffer()});return{r:await f('lib/Poppins-Regular.ttf'),b:await f('lib/Poppins-SemiBold.ttf')}})().catch(e=>{PDFLIB=null;throw e}))}
+async function signPdf(p,x,pass){const F=await pdfReady(),L=window.PDFLib,D=await L.PDFDocument.create();D.registerFontkit(window.fontkit);
+  const R=await D.embedFont(F.r,{subset:false}),B=await D.embedFont(F.b,{subset:false}),W=595.28,H=841.89,M=56,ink=L.rgb(.17,.17,.17),gr=L.rgb(.36,.35,.36);let pg=D.addPage([W,H]),y=H-M;
+  const clean=s=>String(s??'').replace(/\t/g,'    ').replace(/[^\n\x20-\x7E\u00A0-\u024F\u2010-\u2026\u20AC]/g,'');
+  const need=h=>{if(y-h<M){pg=D.addPage([W,H]);y=H-M}};
+  const wrap=(t,f,z,w)=>{const o=[];for(const par of clean(t).split('\n')){let l='';for(let wd of par.split(' ')){while(f.widthOfTextAtSize(wd,z)>w){let k=wd.length;while(k>1&&f.widthOfTextAtSize(wd.slice(0,k),z)>w)k--;if(l){o.push(l);l=''}o.push(wd.slice(0,k));wd=wd.slice(k)}
+      const n=l?l+' '+wd:wd;if(f.widthOfTextAtSize(n,z)>w){o.push(l);l=wd}else l=n}o.push(l)}return o};
+  const text=(t,{f=R,z=11,c=ink,lh=1.55,gap=0,w=W-2*M}={})=>{for(const l of wrap(t,f,z,w)){need(z*lh);y-=z*lh;pg.drawText(l,{x:M,y,size:z,font:f,color:c})}y-=gap};
+  text(S.settings.podmiot,{f:B,z:12});text([S.settings.adres,S.settings.kontakt].filter(Boolean).join(' · '),{z:9,c:gr,gap:8});
+  pg.drawLine({start:{x:M,y},end:{x:W-M,y},thickness:1.5,color:L.rgb(.94,.48,.17)});y-=22;
+  text(x.title,{f:B,z:17,lh:1.3,gap:6});text(`Data: ${fmtShort(x.date)}${x.name?`   Podpisuje: ${x.name}${x.role==='przedstawiciel'?' (przedstawiciel ustawowy)':''}`:''}`,{z:10,c:gr,gap:10});text(x.text,{gap:26});
+  need(140);const col=(W-2*M-30)/2,top=y;
+  const sig=async(i,src,l)=>{const X=M+i*(col+30);if(src){const im=await D.embedPng(src),k=Math.min(col/im.width,70/im.height,1);pg.drawImage(im,{x:X+(col-im.width*k)/2,y:top-78,width:im.width*k,height:im.height*k})}
+    pg.drawLine({start:{x:X,y:top-84},end:{x:X+col,y:top-84},thickness:.7,color:gr});wrap(l,R,9,col).forEach((t,n)=>pg.drawText(t,{x:X,y:top-97-n*12,size:9,font:R,color:gr}))};
+  await sig(0,x.psyImg,`${S.settings.psychName}, psycholog`);await sig(1,x.img,(x.role==='przedstawiciel'?'podpis przedstawiciela ustawowego':'podpis pacjenta')+(x.name?': '+x.name:''));y=top-132;
+  text(`Podpis złożony na tablecie: ${new Date(x.iso||x.ts).toLocaleString('pl-PL')}${x.psyIso?`. Podpis psychologa: ${new Date(x.psyIso).toLocaleString('pl-PL')}`:''}.${x.hash?` Suma kontrolna (SHA-256): ${x.hash}`:''}`,{z:7.5,c:gr,lh:1.4});
+  D.setTitle('Dokument');D.setCreator('Planer Gabinetu');if(pass)await D.encrypt({userPassword:pass,ownerPassword:uid()+uid(),permissions:{printing:'highResolution',copying:true}});
+  return D.save({useObjectStreams:false})}
+const newPass=()=>{const a=new Uint32Array(2);crypto.getRandomValues(a);return[...a].map(n=>String(n%10000).padStart(4,'0')).join('-')};
+const mailBody=lock=>`Dzień dobry,\n\nw załączniku przesyłam podpisany dokument.${lock?' Plik otwiera się hasłem przekazanym osobiście.':''}\n\nPozdrawiam\n${S.settings.psychName}\n${S.settings.podmiot}${S.settings.kontakt?'\n'+S.settings.kontakt:''}`;
+function mailModal(p,x){const id=S.identity[p.id]||{};MAIL={p,x,pass:newPass(),pdf:null,n:0};
+  openModal(`<div class="eyebrow">${esc(lab(p))} · ${esc(x.title)}</div><h2>Wyślij pacjentowi <mark>na e-mail</mark></h2>
+   ${x.psyImg?'':`<div class="note small">Dokument nie ma jeszcze Twojego podpisu. <button type="button" class="btn sm" data-act="mailPsy">Podpisz najpierw</button></div>`}
+   ${/^(Imię Nazwisko)?$/.test((S.settings.psychName||'').trim())?'<div class="note small">W Ustawieniach wpisz najpierw swoje imię, nazwisko i dane gabinetu. Trafiają na dokument i do treści maila.</div>':''}
+   <label for="mlTo">Adres e-mail</label><input type="email" id="mlTo" value="${esc(id.email||'')}" autocomplete="off" placeholder="adres pacjenta lub opiekuna">
+   <label for="mlLock"><input type="checkbox" id="mlLock" checked style="width:22px;height:22px;min-height:0;vertical-align:middle;accent-color:var(--or)"> zabezpiecz plik hasłem</label>
+   <div id="mlPass" class="note">Hasło do pliku: <b style="font-size:20px;letter-spacing:.04em">${esc(MAIL.pass)}</b><br><span class="small">Podaj je pacjentowi teraz, osobiście. Nie wpisuj go do maila. Znajdziesz je później przy tym dokumencie.</span></div>
+   <label for="mlTxt">Treść</label><textarea id="mlTxt" rows="7">${esc(mailBody(true))}</textarea>
+   <p class="hint" id="mlSt" role="status">Przygotowuję PDF…</p>
+   <div class="mfoot"><button type="button" class="btn" data-act="closeModal">Nie teraz</button><button type="button" class="btn sm" data-act="mailSee" disabled>Zobacz PDF</button><span class="sp"></span>
+    <button type="button" class="btn ${S.settings.gcalClientId?'':'or'}" data-act="mailShare" disabled>Otwórz w poczcie</button>${S.settings.gcalClientId?'<button type="button" class="btn or" data-act="mailGmail" disabled>Wyślij z Gmaila</button>':''}</div>`);
+  $('#mlLock').onchange=e=>{const on=e.target.checked;$('#mlPass').hidden=!on;const t=$('#mlTxt');if(t.value===mailBody(!on))t.value=mailBody(on);mailMake()};mailMake()}
+const mailBtns=on=>['mailSee','mailShare','mailGmail'].forEach(a=>{const b=$(`#modal [data-act=${a}]`);if(b)b.disabled=!on});
+async function mailMake(){const m=MAIL,n=++m.n;m.pdf=null;mailBtns(false);const st=$('#mlSt');st.textContent='Przygotowuję PDF…';
+  try{const pass=$('#mlLock').checked?m.pass:'',u=await signPdf(m.p,m.x,pass);if(MAIL!==m||m.n!==n||!st.isConnected)return;m.pdf=new File([u],`dokument-${m.x.date}.pdf`,{type:'application/pdf'});m.used=pass;st.textContent='PDF gotowy.';mailBtns(true)}
+  catch(e){if(st.isConnected)st.textContent='Nie udało się utworzyć PDF: '+e.message}}
+function mailTo(){const v=$('#mlTo').value.trim();if(!/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(v)){toast('Sprawdź adres e-mail');$('#mlTo').focus();return null}return v}
+function mailLog(m,to,how){const id=S.identity[m.p.id]||(S.identity[m.p.id]={});if(!id.email)id.email=to;(m.x.sent=m.x.sent||[]).push({to,how,iso:new Date().toISOString(),pass:m.used||''});save();closeModal();render()}
+function mailSave(f){const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000)}
+async function mailShare(){const m=MAIL,to=mailTo();if(!to||!m.pdf)return;const text=$('#mlTxt').value,sub='Dokument z gabinetu';navigator.clipboard?.writeText(to).catch(()=>{});
+  if(navigator.canShare&&navigator.canShare({files:[m.pdf]})){try{await navigator.share({files:[m.pdf],title:sub,text})}catch(e){if(e.name!=='AbortError')toast('Nie udało się otworzyć poczty: '+e.message,4000);return}mailLog(m,to,'poczta');toast('Adres jest skopiowany – wklej go w polu „Do”',5000)}
+  else{mailSave(m.pdf);location.href=`mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(text)}`;mailLog(m,to,'poczta');toast('PDF jest w Pobranych – dołącz go do wiadomości',6000)}}
+/* Gmail: osobna zgoda, tylko prawo do wysyłania (bez czytania skrzynki) */
+const GM={token:null,exp:0};
+async function gmToken(){if(GM.token&&Date.now()<GM.exp-60000)return GM.token;await loadGis();
+  return new Promise((res,rej)=>{google.accounts.oauth2.initTokenClient({client_id:S.settings.gcalClientId.trim(),scope:'https://www.googleapis.com/auth/gmail.send',include_granted_scopes:false,
+    callback:r=>{if(r.error)return rej(new Error(r.error_description||r.error));GM.token=r.access_token;GM.exp=Date.now()+(r.expires_in||3600)*1000;res(GM.token)},error_callback:e=>rej(new Error(e?.message||'Logowanie przerwane'))}).requestAccessToken()})}
+const b64t=s=>b64(TE.encode(s)),b76=s=>s.replace(/.{76}/g,'$&\r\n'),hdr=s=>/^[\x20-\x7E]*$/.test(s)?s:`=?UTF-8?B?${b64t(s)}?=`;
+async function mailMime(to,sub,text,file){const bd='pg'+uid()+uid();
+  return[`To: ${to}`,`Subject: ${hdr(sub)}`,'MIME-Version: 1.0',`Content-Type: multipart/mixed; boundary="${bd}"`,'',`--${bd}`,'Content-Type: text/plain; charset="UTF-8"','Content-Transfer-Encoding: base64','',b76(b64t(text)),`--${bd}`,`Content-Type: application/pdf; name="${file.name}"`,`Content-Disposition: attachment; filename="${file.name}"`,'Content-Transfer-Encoding: base64','',b76(b64(new Uint8Array(await file.arrayBuffer()))),`--${bd}--`,''].join('\r\n')}
+async function mailGmail(){const m=MAIL,to=mailTo();if(!to||!m.pdf||m.busy)return;m.busy=true;const st=$('#mlSt'),text=$('#mlTxt').value;mailBtns(false);st.textContent='Wysyłam…';
+  try{const t=await gmToken(),r=await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'message/rfc822'},body:await mailMime(to,'Dokument z gabinetu',text,m.pdf)});
+    if(!r.ok){const j=await r.json().catch(()=>null);if(r.status===401)GM.token=null;throw new Error(r.status===403?'Gmail nie jest jeszcze włączony dla planera (Ustawienia → Wysyłanie dokumentów e-mailem). Na razie użyj „Otwórz w poczcie”.':j?.error?.message||'błąd '+r.status)}
+    if(MAIL===m&&st.isConnected)mailLog(m,to,'Gmail');else{(m.x.sent=m.x.sent||[]).push({to,how:'Gmail',iso:new Date().toISOString(),pass:m.used||''});save()}toast('Wysłano ✓',4000)}
+  catch(e){m.busy=false;if(st.isConnected){st.textContent='Nie wysłano. '+e.message;mailBtns(true)}else toast('Nie wysłano. '+e.message,5000)}}
+
 function vOpinions(){
   const all=S.patients.flatMap(p=>(p.opinions||[]).map(o=>({p,o}))).sort((a,b)=>b.o.date.localeCompare(a.o.date));
   return `<div class="pagehead"><h1>Opinie psychologiczne</h1></div>
    <div class="cloud small">Jak to działa: w karcie pacjenta uzupełniasz pola opinii (cel, metody, wyniki, wnioski). Przycisk <b>„Kopiuj tekst”</b> zbiera te informacje w jeden uporządkowany tekst (tylko z kodem pacjenta, bez danych z sejfu), który możesz wkleić, gdzie chcesz. Gotową opinię wpisujesz w pole „Tekst końcowy” i drukujesz na papierze firmowym z danymi z sejfu.</div>
-   <div class="list">${all.map(({p,o})=>`<div class="item" data-act="openOpinion" data-id="${o.id}" data-pid="${p.id}"><b style="width:110px">${esc(fmtShort(o.date))}</b><span class="code" style="font-family:var(--serif);font-weight:600;font-size:22px;width:90px;color:var(--deep)">${esc(p.code)}</span><span class="grow ellip">${esc(o.purpose||'')}</span>${o.final?'<span class="badge aktywny">gotowa</span>':'<span class="badge">szkic</span>'}</div>`).join('')||'<p class="muted">Brak opinii. Utwórz ją w karcie pacjenta → zakładka Opinie.</p>'}</div>`;
+   <div class="list">${all.map(({p,o})=>`<div class="item" data-act="openOpinion" data-id="${o.id}" data-pid="${p.id}"><b style="width:110px">${esc(fmtShort(o.date))}</b><span class="code" style="font-family:var(--serif);font-weight:600;font-size:18px;width:190px;color:var(--deep)">${esc(lab(p))}</span><span class="grow ellip">${esc(o.purpose||'')}</span>${o.final?'<span class="badge aktywny">gotowa</span>':'<span class="badge">szkic</span>'}</div>`).join('')||'<p class="muted">Brak opinii. Utwórz ją w karcie pacjenta → zakładka Opinie.</p>'}</div>`;
 }
 /* ---------- USTAWIENIA ---------- */
 function vSettings(){const s=S.settings;const t=today();
@@ -872,12 +996,6 @@ function vSettings(){const s=S.settings;const t=today();
     <button class="btn auto" data-act="gcalSyncAll">Wyślij przyszłe sesje</button><button class="btn auto" data-act="gcalPull">Pobierz z Kalendarza</button></div>
    <p class="hint">„Pobierz” dodaje sesje z wydarzeń, których tytuł zaczyna się od kodu pacjenta (np. „P-014 sesja”), i aktualizuje terminy przesunięte w Google.</p></div>`:''}
 
-  <div class="card"><h2>Pisanie rysikiem</h2>
-   <p class="small">Przy każdym polu notatki jest przycisk <b>Pisz</b> – otwiera duże pole u góry ekranu, a na dole pojawia się klawiatura. Aby pismo odręczne zamieniało się na druk po polsku: zainstaluj <b>Gboard</b>, w Gboard → Języki → Polski zaznacz <b>„Pismo odręczne”</b> i ustaw Gboard jako domyślną klawiaturę. W polu przełącz klawiaturę kulką na pismo odręczne. W ustawieniach Gboard wyłącz udostępnianie statystyk.</p></div>
-
-  <div class="card"><h2>Okres przechowywania</h2>
-   ${toDestroy.length?`<p>Dokumentacja do zniszczenia (minął termin):</p>${toDestroy.map(x=>`<div class="todo"><span><b>${esc(x.p.code)}</b> – termin ${esc(fmtShort(x.r))}</span><button class="btn sm" data-act="openPatient" data-id="${x.p.id}">otwórz</button></div>`).join('')}<p class="hint">Przed usunięciem możesz wydrukować protokół zniszczenia z karty pacjenta.</p>`:'<p class="small">Brak dokumentacji po terminie przechowywania.</p>'}</div>
-
   <div class="card"><h2>Wzory zgód do podpisu</h2><p class="small">Pacjent podpisuje je rysikiem w karcie pacjenta → „Zgody i podpisy”. Możesz użyć: {psycholog}, {gabinet}, {adres}, {data}, {kod}, {plan}. Wzory są przykładowe – zmień je pod swoją praktykę albo dodaj własne. Wyczyszczenie pola przywraca tekst domyślny.</p>
    ${SIGN_DOCS.map(([k,t,d])=>`<label>${esc(t)}</label><textarea rows="5" data-bind="s:zg_${k}">${esc((S.settings['zg_'+k]||'').trim()||d)}</textarea>`).join('')}
    <h3 style="margin-top:18px">Własne wzory</h3>
@@ -885,8 +1003,19 @@ function vSettings(){const s=S.settings;const t=today();
      <label>Treść</label><textarea rows="5" data-act-change="zgC" data-i="${i}" data-f="txt">${esc(c.txt)}</textarea>
      <div style="text-align:right;margin-top:6px"><button class="btn sm danger" data-act="zgDel" data-i="${i}">usuń wzór</button></div></div>`).join('')}
    <button class="btn task" data-act="zgAdd">+ Własny wzór</button></div>
+
+  <div class="card"><h2>Wysyłanie dokumentów e-mailem</h2>
+   <p class="small"><b>„Otwórz w poczcie”</b> działa od razu: planer robi PDF i otwiera go w aplikacji pocztowej, a adres pacjenta kopiuje do wklejenia.</p>
+   ${C.google?`<p class="small"><b>„Wyślij z Gmaila”</b> wysyła jednym dotknięciem z Twojego Gmaila. Pojawia się, gdy w karcie „Kalendarz Google” jest OAuth Client ID. Raz trzeba w Google Cloud włączyć <b>Gmail API</b> i dodać uprawnienie <b>gmail.send</b>. Planer dostaje tylko prawo wysyłania, nie czyta skrzynki.</p>`:''}</div>
+
+  <div class="card"><h2>Pisanie rysikiem</h2>
+   <p class="small">Przy każdym polu notatki jest przycisk <b>Pisz</b> – otwiera duże pole u góry ekranu, a na dole pojawia się klawiatura. Aby pismo odręczne zamieniało się na druk po polsku: zainstaluj <b>Gboard</b>, w Gboard → Języki → Polski zaznacz <b>„Pismo odręczne”</b> i ustaw Gboard jako domyślną klawiaturę. W polu przełącz klawiaturę kulką na pismo odręczne. W ustawieniach Gboard wyłącz udostępnianie statystyk.</p></div>
+
+  <div class="card"><h2>Okres przechowywania</h2>
+   ${toDestroy.length?`<p>Dokumentacja do zniszczenia (minął termin):</p>${toDestroy.map(x=>`<div class="todo"><span><b>${esc(labCode(x.p))}</b> – termin ${esc(fmtShort(x.r))}</span><button class="btn sm" data-act="openPatient" data-id="${x.p.id}">otwórz</button></div>`).join('')}<p class="hint">Sporządź protokół zniszczenia, a następnie usuń kartę pacjenta w zakładce „Przegląd”.</p>`:'<p class="small">Brak dokumentacji po terminie przechowywania.</p>'}</div>
+
   <div class="card"><h2>Strefa ryzyka</h2><button class="btn danger" data-act="wipe">Usuń wszystkie dane z tego urządzenia</button></div>
-  ${C.stopka?`<p class="small muted">${esc(C.stopka)}</p>`:''}<p class="small muted">Planer Gabinetu · dane: ${S.patients.length} pacjentów, ${S.sessions.length} sesji · szyfrowanie AES-GCM 256 · v1.2</p>`;
+  ${C.stopka?`<p class="small muted">${esc(C.stopka)}</p>`:''}<p class="small muted">Planer Gabinetu · dane: ${S.patients.length} pacjentów, ${S.sessions.length} sesji · szyfrowanie AES-GCM 256 · v1.3</p>`;
 }
 
 /* =====================================================================
@@ -897,11 +1026,9 @@ function closeModal(){const m=$('#modal');m.hidden=true;m.innerHTML=''}
 
 function sessionModal(s,isNew){
   PADSRC.sketch=s.sketch||'';
-  const act=S.patients.filter(p=>p.status!=='zakonczony'||p.id===s.patientId).sort((a,b)=>a.code.localeCompare(b.code,'pl',{numeric:true}));
   openModal(`<h2>${isNew?'Nowa sesja':'Sesja'}</h2>
   <form id="sForm">
-   <div class="row"><div><label>Pacjent (kod)</label><select name="patientId" required><option value="">— wybierz —</option>${act.map(p=>`<option value="${p.id}" ${p.id===s.patientId?'selected':''}>${esc(p.code)}</option>`).join('')}</select></div>
-    <div class="auto"><label>&nbsp;</label><button type="button" class="btn sm" data-act="quickPatient">+ nowy kod</button></div></div>
+   <label for="pkQ">Pacjent</label><input type="hidden" name="patientId" value="${esc(s.patientId)}"><input type="text" id="pkQ" value="${esc(pat(s.patientId)?labCode(pat(s.patientId)):'')}" placeholder="wpisz nazwisko albo kod" autocomplete="off" autocapitalize="words"><div id="pkR" class="prows" style="margin-top:6px"></div>
    <div class="row"><div><label>Data</label><input type="date" name="date" value="${esc(s.date)}" required></div><div><label>Od</label><input type="time" name="time" value="${esc(s.time)}" required data-act-change="syncEnd"></div>
     <div><label>Do</label><input type="time" name="end" value="${esc(addMin(s.date||today(),s.time,s.dur||S.settings.dur).time)}" required></div></div>
    <div class="row"><div><label>Rodzaj</label><select name="type">${TYPES.map(x=>`<option ${s.type===x?'selected':''}>${x}</option>`).join('')}</select></div>
@@ -919,8 +1046,9 @@ function sessionModal(s,isNew){
    <div class="mfoot">${isNew?'':'<button type="button" class="btn danger sm" data-act="delSession">Usuń</button>'}<span class="sp"></span>
     <button type="button" class="btn" data-act="closeModal">Anuluj</button><button class="btn or">Zapisz</button></div>
   </form>`);
+  pickBind(isNew);
   $('#sForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
-    if(!f.get('patientId'))return toast('Wybierz kod pacjenta');
+    if(!f.get('patientId'))return toast('Wybierz pacjenta z listy');
     const sdur=toMin(f.get('end')||'00:00')-toMin(f.get('time')||'00:00');if(sdur<=0)return toast('Godzina „do” musi być późniejsza niż „od”');
     const o={patientId:f.get('patientId'),date:f.get('date'),time:f.get('time'),dur:sdur,type:f.get('type'),mode:f.get('mode'),
       status:f.get('status'),fee:Number(f.get('fee'))||0,paid:!!f.get('paid'),note:f.get('note').trim(),work:f.get('work').trim(),homework:f.get('homework').trim()};
@@ -975,17 +1103,17 @@ function newSession(pid,time){
 function nextCode(){const pre=S.settings.codePrefix||'P';let n=S.patients.length+1;let c;do{c=`${pre}-${String(n).padStart(3,'0')}`;n++}while(S.patients.some(p=>p.code.toLowerCase()===c.toLowerCase()));return c}
 function patientModal(cb){
   openModal(`<h2>Nowy pacjent</h2><form id="pForm">
-   <div class="note small">Nadaj kod, który tylko Ty potrafisz powiązać z osobą. Nie używaj inicjałów ani daty urodzenia. Dane tożsamości (wymagane w dokumentacji) wpiszesz później w zakładce <b>Sejf tożsamości</b>.</div>
-   <div class="row"><div><label>Kod</label><input type="text" name="code" value="${esc(nextCode())}" required></div>
-    <div><label>Grupa</label><select name="group">${GROUPS.map(g=>`<option ${g==='dorosły'?'selected':''}>${g}</option>`).join('')}</select></div>
+   <label for="pnN">Imię i nazwisko</label><input type="text" id="pnN" name="name" required autocomplete="off" autocapitalize="words" autofocus>
+   <p class="hint">Planer nada kod <b>${esc(nextCode())}</b>. Nazwisko zostaje na tym urządzeniu, w zaszyfrowanych danych. Do Kalendarza Google idzie tylko kod.</p>
+   <div class="row"><div><label>Grupa</label><select name="group">${GROUPS.map(g=>`<option ${g==='dorosły'?'selected':''}>${g}</option>`).join('')}</select></div>
     <div><label>Forma</label><select name="mode">${MODES.map(g=>`<option>${g}</option>`).join('')}</select></div></div>
    <label>Powód zgłoszenia (krótko)</label><textarea class="lined" name="reason" rows="2"></textarea>
    <div class="mfoot"><button type="button" class="btn" data-act="closeModal">Anuluj</button><button class="btn or">Dodaj</button></div></form>`);
-  $('#pForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);const code=f.get('code').trim();
-    if(S.patients.some(p=>p.code.toLowerCase()===code.toLowerCase()))return toast('Taki kod już istnieje');
-    const p=newPatientObj(code,{group:f.get('group'),mode:f.get('mode'),reason:f.get('reason').trim()});
-    save();closeModal();cb?cb(p):(V.view='patient',V.pid=p.id,V.ptab='przeglad',render())};
-}
+  $('#pForm').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target),name=f.get('name').trim();if(!name)return toast('Wpisz imię i nazwisko');
+    const same=S.patients.find(p=>nz(fullName(p))===nz(name));if(same&&!confirm(`${name} jest już w planerze (${same.code}). Dodać drugą osobę o tym samym nazwisku?`))return;
+    const p=addPerson(name,{group:f.get('group'),mode:f.get('mode'),reason:f.get('reason').trim()});
+    save();closeModal();toast('Dodano z kodem '+p.code);cb?cb(p):(V.view='patient',V.pid=p.id,V.ptab='przeglad',render())};
+  setTimeout(()=>$('#pnN')?.focus(),40)}
 function newPatientObj(code,extra={}){const used=S.patients.map(p=>p.color);const color=COLORS.find(c=>!used.includes(c))||COLORS[S.patients.length%COLORS.length];
   const p=Object.assign({id:uid(),code,color,status:'aktywny',group:'dorosły',mode:MODES[0],start:today(),end:'',fee:(extra.group==='para'?S.settings.feePara:S.settings.fee)||S.settings.fee,tags:'',reason:'',goals:'',plan:'',important:'',interview:{},diag:[],opinions:[],created:new Date().toISOString()},extra);
   S.patients.push(p);return p}
@@ -1071,7 +1199,7 @@ async function gFetch(path,opt={}){const t=await gToken();
   if(r.status===204||r.status===410)return null;const j=await r.json().catch(()=>null);if(!r.ok){if(r.status===401)G.token=null;throw new Error(j?.error?.message||('Błąd Google '+r.status))}return j}
 const calPath=()=>'/calendars/'+encodeURIComponent((S.settings.gcalCalendarId||'primary').trim())+'/events';
 function evBody(s){
-  if(isTask(s)){const ic=iconOf(s),sum=`${s.done?'✓ ':''}${ic?ic+' ':''}${s.title}`;
+  if(isTask(s)){const ic=iconOf(s),sum=`${s.done?'✓ ':''}${ic?ic+' ':''}${titleOut(s.title)}`;
     if(s.allDay)return{summary:sum,start:{date:s.date},end:{date:addDays(s.date,1)},transparency:'transparent',extendedProperties:{private:{planerId:s.id,planerTyp:'zadanie'}},reminders:{useDefault:false}};
     const e=addMin(s.date,s.time,s.dur||30);return{summary:sum,start:{dateTime:`${s.date}T${s.time}:00`,timeZone:'Europe/Warsaw'},end:{dateTime:`${e.date}T${e.time}:00`,timeZone:'Europe/Warsaw'},
     extendedProperties:{private:{planerId:s.id,planerTyp:'zadanie'}},reminders:{useDefault:true}}}
@@ -1166,6 +1294,23 @@ function printOpinion(p,o){
    ZDARZENIA
    ===================================================================== */
 const A={
+  signNew:e=>signModal(pat(V.pid),e.dataset.k),
+  zgAdd:()=>{S.settings.zgCustom=S.settings.zgCustom||[];S.settings.zgCustom.push({k:'w'+uid(),t:'Nowy dokument',txt:'Treść dokumentu…\n\nMożesz użyć: {psycholog}, {gabinet}, {data}, {kod}.'});save();render()},
+  zgDel:e=>{if(!confirm('Usunąć ten wzór? Podpisane już dokumenty zostaną.'))return;S.settings.zgCustom.splice(e.dataset.i,1);save();render()},
+  signClear:()=>SIG&&SIG.clear(),
+  signSave:async()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu – podpisz rysikiem w ramce');const {p,kind,date}=CUR_SIGN;const D=docOf(kind);
+    const x={id:uid(),kind,title:D[1],text:($('#sgText').value||'').trim()||signFill(signTpl(kind),p,date),date,time:nowHM(),ts:Date.now(),iso:new Date().toISOString(),role:$('#sgRole').value,name:$('#sgName').value.trim(),img:SIG.toData(),bio:SIG.bio()};
+    x.hash=await sha256hex([x.title,x.text,x.iso,x.role,x.name,x.img,JSON.stringify(x.bio.data)].join('|'));
+    p.signs=p.signs||[];p.signs.push(x);save();closeModal();render();toast('Podpis zapisany');mailModal(p,x)},
+  signPsy:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(x)psySignModal(p,x)},
+  psySignSave:()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu');const {psy,p,back}=CUR_SIGN;psy.psyImg=SIG.toData();psy.psyBio=SIG.bio();psy.psyIso=new Date().toISOString();save();closeModal();render();toast('Podpis psychologa dodany');if(back)mailModal(p,psy)},
+  signPrint:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(!x)return;if(Date.now()>vaultOpenUntil&&!confirm('Sejf tożsamości jest zamknięty – na wydruku będzie tylko kod pacjenta. Drukować?'))return;printSign(p,x)},
+  signDel:e=>{const p=pat(V.pid);if(!confirm('Usunąć ten podpisany dokument?'))return;p.signs=(p.signs||[]).filter(y=>y.id!==e.dataset.id);save();render()},
+  signMail:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(x)mailModal(p,x)},
+  mailPsy:()=>{const {p,x}=MAIL;psySignModal(p,x);CUR_SIGN.back=true},mailShare:()=>mailShare(),mailGmail:()=>mailGmail(),mailSee:()=>MAIL?.pdf&&mailSave(MAIL.pdf),
+  findOpen:()=>findModal(),findPick:e=>{closeModal();V.pid=e.dataset.id;V.view='patient';V.ptab='przeglad';render();scrollTo(0,0)},
+  pickP:e=>pickDone(pat(e.dataset.id)),pickNew:()=>{const p=addPerson($('#pkQ').value.trim());save();pickDone(p);toast('Dodano z kodem '+p.code)},
+  namesToggle:()=>{S.settings.showNames=!namesOn();save();render()},
   go:e=>{V.view=e.dataset.v;V.paint=null;if(V.view!=='patient')V.pid=null;render();scrollTo(0,0)},
   shift:e=>{V.date=addDays(V.date,Number(e.dataset.n));render()},
   shiftMonth:e=>{const d=parseYmd(V.date);V.date=ymd(new Date(d.getFullYear(),d.getMonth()+Number(e.dataset.n),1));render()},
@@ -1191,31 +1336,15 @@ const A={
     else if(s.gcalId)toast('Usuń też wydarzenie w Kalendarzu Google (brak połączenia)',4000);
     S.sessions=S.sessions.filter(x=>x!==s);save();closeModal();render()},
   quickStatus:e=>{const s=S.sessions.find(x=>x.id===e.dataset.id);s.status=e.dataset.s;save();render()},
-  quickPatient:()=>{const keep=CUR_SESSION,isNew=!keep.id;const draft=[...new FormData($('#sForm')).entries()];
-    patientModal(p=>{sessionModal(keep,isNew);const f=$('#sForm');
-      draft.forEach(([k,v])=>{const el=f.elements[k];if(!el)return;if(el.type==='checkbox')el.checked=true;else el.value=v});
-      if(!draft.some(([k])=>k==='paid'))f.elements.paid.checked=false;f.elements.patientId.value=p.id;const np=pat(p.id);if(isNew)f.elements.mode.value=np.mode})},
   prioToggle:e=>{const D=day(V.date);D.prio[e.dataset.i].done=e.checked;save();render()},
   prioDel:e=>{day(V.date).prio.splice(e.dataset.i,1);save();render()},
   energy:e=>{const D=day(V.date);D.energy=D.energy===Number(e.dataset.n)?0:Number(e.dataset.n);save();render()},
   newPatient:()=>patientModal(),
-  signNew:e=>signModal(pat(V.pid),e.dataset.k),
-  zgAdd:()=>{S.settings.zgCustom=S.settings.zgCustom||[];S.settings.zgCustom.push({k:'w'+uid(),t:'Nowy dokument',txt:'Treść dokumentu…\n\nMożesz użyć: {psycholog}, {gabinet}, {data}, {kod}.'});save();render()},
-  zgDel:e=>{if(!confirm('Usunąć ten wzór? Podpisane już dokumenty zostaną.'))return;S.settings.zgCustom.splice(e.dataset.i,1);save();render()},
-  signClear:()=>SIG&&SIG.clear(),
-  signSave:async()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu – podpisz rysikiem w ramce');const {p,kind,date}=CUR_SIGN;const D=docOf(kind);
-    const x={id:uid(),kind,title:D[1],text:($('#sgText').value||'').trim()||signFill(signTpl(kind),p,date),date,time:nowHM(),ts:Date.now(),iso:new Date().toISOString(),role:$('#sgRole').value,name:$('#sgName').value.trim(),img:SIG.toData(),bio:SIG.bio()};
-    x.hash=await sha256hex([x.title,x.text,x.iso,x.role,x.name,x.img,JSON.stringify(x.bio.data)].join('|'));
-    p.signs=p.signs||[];p.signs.push(x);save();closeModal();render();toast('Podpis zapisany')},
-  signPsy:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(x)psySignModal(p,x)},
-  psySignSave:()=>{if(!SIG||SIG.isEmpty())return toast('Brak podpisu');const {psy}=CUR_SIGN;psy.psyImg=SIG.toData();psy.psyBio=SIG.bio();psy.psyIso=new Date().toISOString();save();closeModal();render();toast('Podpis psychologa dodany')},
-  signPrint:e=>{const p=pat(V.pid),x=(p.signs||[]).find(y=>y.id===e.dataset.id);if(!x)return;if(Date.now()>vaultOpenUntil&&!confirm('Sejf tożsamości jest zamknięty – na wydruku będzie tylko kod pacjenta. Drukować?'))return;printSign(p,x)},
-  signDel:e=>{const p=pat(V.pid);if(!confirm('Usunąć ten podpisany dokument?'))return;p.signs=(p.signs||[]).filter(y=>y.id!==e.dataset.id);save();render()},
   openPatient:e=>{V.pid=e.dataset.id;V.view='patient';V.ptab='przeglad';render();scrollTo(0,0)},
   ptab:e=>{V.ptab=e.dataset.t;render()},
   pColor:e=>{pat(V.pid).color=e.dataset.c;save();render()},
   delPatient:()=>{const p=pat(V.pid);const n=sessOf(p.id).length;
-    if(prompt(`Usunąć pacjenta ${p.code} wraz z ${n} sesjami, opiniami i danymi z sejfu? Tego nie da się cofnąć. Wpisz kod pacjenta, aby potwierdzić:`)!==p.code)return;
+    if(prompt(`Usunąć pacjenta ${labCode(p)} wraz z ${n} sesjami, opiniami i danymi z sejfu? Tego nie da się cofnąć. Wpisz kod ${p.code}, aby potwierdzić:`)!==p.code)return;
     S.sessions=S.sessions.filter(s=>s.patientId!==p.id);delete S.identity[p.id];Object.keys(S.nameMap).forEach(k=>{if(S.nameMap[k]===p.id)delete S.nameMap[k]});
     S.patients=S.patients.filter(x=>x!==p);V.view='patients';save();render();toast('Usunięto')},
   addDiag:()=>{const p=pat(V.pid);(p.diag=p.diag||[]).unshift({date:today(),tool:'',results:'',interp:''});save();render()},
@@ -1276,6 +1405,7 @@ document.addEventListener('input',e=>{const el=e.target;
   else if(kind==='ikoff'){pat(V.pid).intake.off[a]=!el.checked}
   else if(kind==='ikx'){pat(V.pid).intake.extra=val}
   else if(kind==='dx'){pat(V.pid).dx[a][c]=val}
+  else if(kind==='nm'){setName(a==='full'?pat(V.pid):pat(a),val)}
   else if(kind==='id'){if(Date.now()>vaultOpenUntil)return;(S.identity[V.pid]=S.identity[V.pid]||{})[a]=val;vaultOpenUntil=Math.max(vaultOpenUntil,Date.now()+2*60000)}
   else if(kind==='s'){S.settings[a]=val}
   save()});
@@ -1284,6 +1414,7 @@ document.addEventListener('change',e=>{const el=e.target;
     let d=toMin(en.value||'00:00')-toMin(old||'00:00');if(d<=0)d=f.id==='sForm'?(S.settings.dur||50):30;const m=Math.min(toMin(el.value)+d,23*60+59);
     en.value=`${pad(Math.floor(m/60))}:${pad(m%60)}`;el.dataset.prev=el.value;return}
   if(el.dataset.actChange==='zgC'){const c=(S.settings.zgCustom||[])[el.dataset.i];if(c){c[el.dataset.f]=el.value;save();if(el.dataset.f==='t')render()}return}
+  if(el.dataset.bind==='nm:full'){render();return}
   if(el.dataset.actChange==='pfilter'){V.pfilter=el.value;render();return}
   const b=el.dataset.bind;if(!b||!S)return;
   if(el.tagName==='SELECT'||el.type==='date')el.dispatchEvent(new Event('input',{bubbles:true}));
@@ -1394,7 +1525,8 @@ function demoSeed(){const S0=DEF();const t=today();S0.settings.lastBackup=new Da
     phq_0:'2',phq_1:'2',phq_2:'3',phq_3:'2',phq_4:'1',phq_5:'2',phq_6:'2',phq_7:'0',phq_8:'1',gad_0:'2',gad_1:'3',gad_2:'2',gad_3:'2',gad_4:'1',gad_5:'2',gad_6:'1'}};
   P[0].dx=[{id:uid(),sys:'ICD-10',code:'F32.1',name:KLIN.name10('F32.1'),status:'rozpoznanie robocze',date:t},{id:uid(),sys:'ICD-11',code:'6A70',name:KLIN.name11('6A70'),status:'hipoteza',date:t}];
   P[2].intake={tpl:'dziecko',date:addDays(t,-14),off:{},extra:'',a:{age:'9',c_inatt:true,c_impuls:true,c_hyper:true,c_two:true,c_anger:true}};
-  S0.patients=P;
+  S0.patients=P;S0.settings.showNames=true;
+  [['Jan','Nowak'],['Anna','Kowalska'],['Zofia','Wójcik'],['Maria','Zielińska'],['Piotr','Mazur']].forEach(([first,last],i)=>S0.identity[P[i].id]={first,last});
   const sess=(p,dOff,time,type,status,note,paid)=>({id:uid(),patientId:p.id,date:addDays(t,dOff),time,dur:50,type,mode:p.mode,status,fee:p.fee,paid:!!paid,note:note||'',work:'',homework:'',sketch:'',gcalId:null,gcalDirty:false});
   S0.sessions=[sess(P[0],-7,'09:00','Sesja terapeutyczna','odbyta','Praca z dzienniczkiem nastroju, aktywacja behawioralna.',1),sess(P[0],0,'09:00','Sesja terapeutyczna','zaplanowana'),sess(P[0],7,'09:00','Sesja terapeutyczna','zaplanowana'),
     sess(P[1],0,'11:00','Sesja terapeutyczna','zaplanowana'),sess(P[1],-7,'11:00','Konsultacja','odbyta','',0),sess(P[2],0,'13:00','Diagnoza','zaplanowana'),
