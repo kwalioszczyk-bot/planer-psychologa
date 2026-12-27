@@ -379,7 +379,7 @@ canvas.pad{display:block;width:100%;height:340px;touch-action:none;background:#f
 <div id="app" hidden>
   <div class="book">
     <div class="topbar">
-      <button class="brand" data-act="go" data-v="home"><span class="logo" aria-hidden="true">P</span><span>Planer Gabinetu<small>by PCR Butterfly</small></span></button>
+      <button class="brand" data-act="go" data-v="home"><span class="logo" aria-hidden="true">P</span><span><span id="plName">Planer Gabinetu</span><small>by PCR Butterfly</small></span></button>
       <span class="muted small" id="clock"></span>
       <span class="sp"></span>
       <span id="syncInfo" class="small"></span>
@@ -463,6 +463,24 @@ const idb={db:null,
   del(k){return new Promise((res,rej)=>{const tx=this.db.transaction('kv','readwrite');tx.objectStore('kv').delete(k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}};
 
 /* ---------- stan ---------- */
+/* ---------- NAZWA PLANERA (imię właścicielki w dopełniaczu: Kasia → „Planer Gabinetu Kasi”) ---------- */
+const PL_BASE='Planer Gabinetu';
+function genName(n){n=String(n||'').trim().replace(/\s+/g,' ');if(!n)return '';if(/[\s-]/.test(n))return n.split(' ').map(genName).join(' ');n=n[0].toLocaleUpperCase('pl')+n.slice(1);const e=(k,x)=>n.slice(0,n.length-k)+x;
+  if(/(marek|jarek|darek|arek|jurek|romek|tomek|franek|janek|bartek|wojtek|maciek|jacek|leszek|mirek|sławek|włodek|staszek|zbyszek|krzysiek|radek|olek|antek|kubek|ek)$/i.test(n))return e(2,'ka');
+  if(/paweł$/i.test(n))return e(2,'ła');if(/(gaweł)$/i.test(n))return e(2,'ła');
+  if(/(jerz|ignac|cezar|gwalbert|walent|alojz|ambroż|cyryl)y$/i.test(n))return e(1,'ego');
+  if(/i$/i.test(n)&&/(antoni|idzi|bazyli|wiktori)$/i.test(n))return n+'ego';
+  if(/(eugenia|apolonia|antonia|sonia|tania|hortensja)$/i.test(n)&&!/sonia$/i.test(n))return e(1,'i');
+  if(/[aeiouyąęó]ja$/i.test(n))return e(2,'i');if(/ja$/i.test(n))return e(1,'i');
+  if(/[sznc]ia$/i.test(n))return e(1,'');if(/ia$/i.test(n))return e(1,'i');
+  if(/[kgl]a$/i.test(n))return e(1,'i');if(/a$/i.test(n))return e(1,'y');
+  if(/[ńśźć]$/i.test(n))return n.replace(/ń$/i,'nia').replace(/ś$/i,'sia').replace(/ź$/i,'zia').replace(/ć$/i,'cia');
+  if(/[bcdfghjklłmnprstwzż]$/i.test(n))return n+'a';return n}
+const plFor=n=>{const g=genName(n);return g?PL_BASE+' '+g:PL_BASE};
+const plName=()=>(S&&String(S.settings.nazwa||'').trim())||PL_BASE;
+const plLock=()=>{try{return (!DEMO&&localStorage.getItem('planer-nazwa'))||PL_BASE}catch(_){return PL_BASE}};
+const plHead=n=>esc(n).replace('Gabinetu','<mark>Gabinetu</mark>');
+function plShow(){const n=plName();const e=$('#plName');if(e)e.textContent=n;document.title=n;if(!DEMO)try{n===PL_BASE?localStorage.removeItem('planer-nazwa'):localStorage.setItem('planer-nazwa',n)}catch(_){}}
 let K=null,SALT=null,S=null,saveT=null,lastAct=Date.now(),vaultOpenUntil=0;
 const V={view:'home',date:today(),pid:null,ptab:'przeglad',pfilter:'aktywny',q:''};
 const DEF=()=>({ver:1,patients:[],sessions:[],tasks:[],days:{},weeks:{},months:{},identity:{},nameMap:{},
@@ -493,23 +511,26 @@ async function showLock(){
     $('#lock').innerHTML=`<form class="lockcard" id="setupForm">
       ${ART('powitanie')}<h1>Planer <mark>Gabinetu</mark></h1><div class="sub">pierwsze uruchomienie</div>
       <div class="note">Ustal hasło do planera. Wszystkie dane (kody, notatki, sejf tożsamości) zostaną <b>zaszyfrowane tym hasłem</b> i zapisane tylko na tym urządzeniu.<br><b>Hasła nie da się odzyskać.</b> Zapisz je w bezpiecznym miejscu.</div>
+      <label for="plImie">Twoje imię (opcjonalnie)</label><input type="text" id="plImie" autocomplete="given-name" maxlength="30">
+      <div id="plBox" hidden><label for="plNaz">Nazwa Twojego planera</label><input type="text" id="plNaz" maxlength="50"></div>
       <label>Hasło (min. 10 znaków)</label><input type="password" id="pw1" autocomplete="new-password" required minlength="10">
       <label>Powtórz hasło</label><input type="password" id="pw2" autocomplete="new-password" required>
       <div class="err" id="lockErr"></div>
       <button class="btn or" style="width:100%">Utwórz zaszyfrowany planer</button>
       <hr class="dash"><button type="button" class="linkbtn" data-act="restoreFromLock">Mam kopię zapasową, chcę ją przywrócić</button>
     </form>`;
+    $('#plImie').oninput=e=>{const v=e.target.value.trim();$('#plBox').hidden=!v;$('#plNaz').value=v?plFor(v):''};
     $('#setupForm').onsubmit=async e=>{e.preventDefault();const a=$('#pw1').value,b=$('#pw2').value;
       if(a.length<10)return $('#lockErr').textContent='Hasło musi mieć co najmniej 10 znaków.';
       if(a!==b)return $('#lockErr').textContent='Hasła się różnią.';
       $('#lockErr').textContent='Szyfruję…';
-      SALT=crypto.getRandomValues(new Uint8Array(16));K=await deriveKey(a,SALT);S=DEF();S.settings.showNames=true;
+      SALT=crypto.getRandomValues(new Uint8Array(16));K=await deriveKey(a,SALT);S=DEF();S.settings.showNames=true;S.settings.nazwa=$('#plNaz').value.trim();
       await idb.set('vault',await encryptObj(K,SALT,S));
       try{await navigator.storage?.persist?.()}catch(_){}
       openApp()};
   }else{
     $('#lock').innerHTML=`<form class="lockcard" id="unlockForm">
-      ${ART('powitanie')}<h1>Planer <mark>Gabinetu</mark></h1><div class="sub">${esc(fmtLong(today()))}</div>
+      ${ART('powitanie')}<h1>${plHead(plLock())}</h1><div class="sub">${esc(fmtLong(today()))}</div>
       <label>Hasło</label><input type="password" id="pw" autocomplete="current-password" autofocus required>
       <div class="err" id="lockErr"></div>
       <button class="btn or" style="width:100%">Otwórz planer</button>
@@ -539,7 +560,7 @@ function render(){
   if(!S)return;
   applyTheme();
   $('#tabs').innerHTML=TABS.map(([k,t])=>`<button class="tab ${V.view===k||(k==='patients'&&V.view==='patient')?'on':''}" data-act="go" data-v="${k}">${t}</button>`).join('');
-  $('#clock').textContent=nowHM();$('#nmBtn').textContent=namesOn()?'Ukryj nazwiska':'Pokaż nazwiska';
+  $('#clock').textContent=nowHM();plShow();$('#nmBtn').textContent=namesOn()?'Ukryj nazwiska':'Pokaż nazwiska';
   renderBanners();
   const f={intakes:vIntakes,home:vHome,day:vDay,week:vWeek,month:vMonth,patients:vPatients,patient:vPatient,opinions:vOpinions,settings:vSettings}[V.view];
   $('#view').innerHTML=f();
@@ -973,6 +994,7 @@ function vSettings(){const s=S.settings;const t=today();
   return `<div class="pagehead"><h1>Ustawienia</h1></div>
 
   <div class="card"><h2>Gabinet</h2><div class="grid2">
+   <div><label>Nazwa planera</label><input type="text" maxlength="50" value="${esc(s.nazwa||'')}" placeholder="np. Planer Gabinetu Kasi" data-bind="s:nazwa"></div>
    <div><label>Psycholog</label><input type="text" value="${esc(s.psychName)}" data-bind="s:psychName"></div>
    <div><label>Nr wpisu do Rejestru psychologów</label><input type="text" value="${esc(s.nrWpisu)}" data-bind="s:nrWpisu"></div>
    <div><label>Podmiot</label><input type="text" value="${esc(s.podmiot)}" data-bind="s:podmiot"></div>
@@ -1016,7 +1038,7 @@ function vSettings(){const s=S.settings;const t=today();
    ${toDestroy.length?`<p>Dokumentacja do zniszczenia (minął termin):</p>${toDestroy.map(x=>`<div class="todo"><span><b>${esc(labCode(x.p))}</b> – termin ${esc(fmtShort(x.r))}</span><button class="btn sm" data-act="openPatient" data-id="${x.p.id}">otwórz</button></div>`).join('')}<p class="hint">Sporządź protokół zniszczenia, a następnie usuń kartę pacjenta w zakładce „Przegląd”.</p>`:'<p class="small">Brak dokumentacji po terminie przechowywania.</p>'}</div>
 
   <div class="card"><h2>Strefa ryzyka</h2><button class="btn danger" data-act="wipe">Usuń wszystkie dane z tego urządzenia</button></div>
-  ${C.stopka?`<p class="small muted">${esc(C.stopka)}</p>`:''}<p class="small muted">Planer Gabinetu · dane: ${S.patients.length} pacjentów, ${S.sessions.length} sesji · szyfrowanie AES-GCM 256 · v1.3</p>`;
+  ${C.stopka?`<p class="small muted">${esc(C.stopka)}</p>`:''}<p class="small muted">Planer Gabinetu · dane: ${S.patients.length} pacjentów, ${S.sessions.length} sesji · szyfrowanie AES-GCM 256 · v1.4</p>`;
 }
 
 /* =====================================================================
@@ -1379,7 +1401,7 @@ const A={
   gcalConnect:async()=>{try{await gToken();toast('Połączono z Kalendarzem Google');render()}catch(e){toast(e.message,4000)}},
   gcalSyncAll:()=>gcalSyncAll(),
   gcalPull:()=>gcalPull(),
-  wipe:async()=>{if(prompt('Usunąć WSZYSTKIE dane z tego urządzenia? Wpisz USUŃ, aby potwierdzić.')!=='USUŃ')return;await idb.del('vault');K=null;S=null;showLock()}
+  wipe:async()=>{if(prompt('Usunąć WSZYSTKIE dane z tego urządzenia? Wpisz USUŃ, aby potwierdzić.')!=='USUŃ')return;await idb.del('vault');try{localStorage.removeItem('planer-nazwa')}catch(_){}K=null;S=null;showLock()}
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el)return;
   if(el.tagName==='INPUT'&&el.type==='checkbox'){A[el.dataset.act]?.(el);return}
@@ -1408,7 +1430,7 @@ document.addEventListener('input',e=>{const el=e.target;
   else if(kind==='dx'){pat(V.pid).dx[a][c]=val}
   else if(kind==='nm'){setName(a==='full'?pat(V.pid):pat(a),val)}
   else if(kind==='id'){if(Date.now()>vaultOpenUntil)return;(S.identity[V.pid]=S.identity[V.pid]||{})[a]=val;vaultOpenUntil=Math.max(vaultOpenUntil,Date.now()+2*60000)}
-  else if(kind==='s'){S.settings[a]=val}
+  else if(kind==='s'){S.settings[a]=val;if(a==='nazwa')plShow()}
   save()});
 document.addEventListener('change',e=>{const el=e.target;
   if(el.dataset.actChange==='syncEnd'){const f=el.form,en=f?.elements.end;if(!en)return;const old=el.dataset.prev||el.defaultValue||el.value;
